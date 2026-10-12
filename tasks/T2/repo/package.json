@@ -1,0 +1,8 @@
+{
+  "name": "t2-task",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

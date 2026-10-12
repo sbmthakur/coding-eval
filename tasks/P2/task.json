@@ -1,0 +1,25 @@
+{
+  "id": "P2",
+  "lang": "python",
+  "kind": "feature",
+  "title": "--json output for logsum",
+  "prompt": "Add a `--json` flag to `logsum.py` so other tools can consume the summary. With `--json`, print one JSON object and nothing else, shaped like this:\n\n{\"entries\": 7,\n \"span\": {\"first\": \"2026-08-01T09:58:00Z\", \"last\": \"2026-08-01T10:07:30Z\"},\n \"levels\": {\"DEBUG\": 1, \"INFO\": 3, \"WARN\": 1, \"ERROR\": 2},\n \"top_services\": [{\"service\": \"billing\", \"count\": 4}, {\"service\": \"auth\", \"count\": 2}],\n \"malformed\": 2}\n\n- `levels` always has all four levels, with 0 for ones that didn't occur.\n- `span` is null when there are no entries.\n- `top_services` is ordered like the text report and limited by `--top`.\n- `--min-level` and `--top` apply exactly as they do to the text output.\n\nWithout `--json` the text output must stay exactly as it is.",
+  "source": {
+    "type": "dir"
+  },
+  "hidden": [
+    {
+      "src": "hidden/hidden_test_logsum_json.py",
+      "dest": "tests/hidden_test_logsum_json.py"
+    }
+  ],
+  "regression": [
+    "python3 -m unittest discover -s tests -p 'test_*.py'"
+  ],
+  "check": [
+    "python3 -m unittest discover -s tests -p 'hidden_test_*.py'"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  }
+}

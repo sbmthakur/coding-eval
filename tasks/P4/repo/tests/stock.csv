@@ -1,0 +1,7 @@
+sku,name,unit_cost,reorder_level,location,quantity
+BOLT-M6,M6 bolt,$0.12,500,A1,1200
+BOLT-M6,M6 bolt,$0.12,500,B2,300
+NUT-M6,M6 nut,0.05,400,A1,350
+DRILL-18V,18V cordless drill,$89.50,5,B2,4
+DRILL-18V,18V cordless drill,$89.50,5,C3,2
+GLOVE-L,Work gloves (L),3.2,20,C3,48

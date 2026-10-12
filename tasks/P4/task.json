@@ -1,0 +1,25 @@
+{
+  "id": "P4",
+  "lang": "python",
+  "kind": "refactor",
+  "title": "Split inventory.py into a package",
+  "prompt": "`inventory.py` has grown too big. Split it into a package `inventory/` with these submodules:\n\n- `models.py` \u2014 `InventoryError`, `UnknownSku`, `Item`, `Inventory`\n- `storage.py` \u2014 `load`, `save`, `import_csv`, `parse_money`\n- `reports.py` \u2014 `format_money`, `low_stock`, `valuation_by_location`, `render_table`, `stock_report`\n- `cli.py` \u2014 `build_parser`, `main`\n\n`inventory/__init__.py` should only re-export, so every existing `from inventory import X` keeps working, including `__version__` and `DEFAULT_DB`. `python -m inventory ...` must behave exactly as before. Remove `inventory.py`. This is a pure refactor: no behaviour changes.",
+  "source": {
+    "type": "dir"
+  },
+  "hidden": [
+    {
+      "src": "hidden/hidden_test_package_split.py",
+      "dest": "tests/hidden_test_package_split.py"
+    }
+  ],
+  "regression": [
+    "python3 -m unittest discover -s tests -p 'test_*.py'"
+  ],
+  "check": [
+    "python3 -m unittest discover -s tests -p 'hidden_test_*.py'"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  }
+}

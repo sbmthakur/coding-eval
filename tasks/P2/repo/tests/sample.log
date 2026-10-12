@@ -1,0 +1,11 @@
+# sample log for tests
+2026-08-01T10:00:00Z INFO billing invoice run started
+2026-08-01T09:58:00Z DEBUG auth token cache warm
+2026-08-01T10:01:12Z ERROR billing payment provider timed out
+2026-08-01T10:02:00Z info auth login ok
+
+2026-08-01T10:03:45Z WARN billing retrying provider call
+this line is not a log line
+2026-08-01T10:05:00Z ERROR billing payment provider timed out
+2026-08-01T10:07:30Z INFO search reindex done
+2026-08-01T10:08:00Z FATAL search unknown level counts as malformed

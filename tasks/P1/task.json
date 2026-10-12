@@ -1,0 +1,25 @@
+{
+  "id": "P1",
+  "lang": "python",
+  "kind": "bugfix",
+  "title": "TTL cache evicts live entries",
+  "prompt": "Our `TTLCache` in `ttlcache.py` is evicting fresh entries even when most of the cache is full of expired ones. Example: capacity 3, ttl 10s. Set two keys, wait 5s, set a third, wait 6s more (the first two are now expired), then set two new keys \u2014 the third key, which still has 4s to live, gets evicted.\n\nExpired entries shouldn't take up capacity, and dropping an expired entry shouldn't count as an eviction in `evictions`. `len(cache)` also reports expired entries; it should count only live ones. Please fix it.",
+  "source": {
+    "type": "dir"
+  },
+  "hidden": [
+    {
+      "src": "hidden/hidden_test_ttlcache.py",
+      "dest": "tests/hidden_test_ttlcache.py"
+    }
+  ],
+  "regression": [
+    "python3 -m unittest discover -s tests -p 'test_*.py'"
+  ],
+  "check": [
+    "python3 -m unittest discover -s tests -p 'hidden_test_*.py'"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "id": "R4",
+  "lang": "rust",
+  "kind": "bugfix",
+  "title": "Stop pointing ROCm 7 users at ROCm 6 torch",
+  "prompt": "`rocm diagnose`'s wheel-mismatch fix (`fix-8-wheel-rocm`, from `check_8_wheel_rocm_mismatch` in `crates/rocm-core/src/diagnose.rs`) tells the user to reinstall PyTorch from the index matching their system ROCm major, but only offers `rocm6.4` and `rocm6.3` indexes. This CLI installs ROCm 7.x (and supports the ROCm 10 layout), so a user following the advice installs a HIP 6 torch on a ROCm 7 system, and the same check fires again. `fix-1-arch` similarly pins `nightly/rocm6.4`.\n\nUpdate the remedies so no step anywhere in the fix catalog (`crates/rocm-core/src/fix.rs`) or in diagnose's copies names a PyTorch index older than ROCm 7. Offer `https://download.pytorch.org/whl/rocm7.14` for the release, and `https://download.pytorch.org/whl/nightly/rocm10.0` (with `--pre`) for ROCm 10, which only has nightlies. The catalog and diagnose copies must stay in sync \u2014 there is an existing test for that. Run tests with `cargo test -p rocm-core --lib`.",
+  "source": {
+    "type": "git",
+    "repo": "rocm-cli",
+    "commit": "a17d507c56b0d96dbb3a4c3669964a77b1467e82"
+  },
+  "hidden": [
+    {
+      "src": "hidden/diagnose.rs",
+      "inject": "crates/rocm-core/src/diagnose.rs"
+    },
+    {
+      "src": "hidden/fix.rs",
+      "inject": "crates/rocm-core/src/fix.rs"
+    }
+  ],
+  "regression": [
+    "cargo test -q -p rocm-core --lib -- --skip fix::tests::the_path_fix_reports_nothing_rather_than_a_directory_with_no_install_in_it"
+  ],
+  "check": [
+    "cargo test -q -p rocm-core --lib hidden_eval"
+  ],
+  "solution": {
+    "commit": "3c241a9cbcc6a7eae08af158a699d83484859fba"
+  },
+  "skipped_upstream_tests": {
+    "fix::tests::the_path_fix_reports_nothing_rather_than_a_directory_with_no_install_in_it": "reads the real /opt/rocm, so it fails on any host with ROCm installed; fixed upstream in the next commit, 4d5b0f22"
+  }
+}

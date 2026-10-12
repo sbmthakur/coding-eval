@@ -1,0 +1,28 @@
+{
+  "id": "T3",
+  "lang": "typescript",
+  "kind": "types",
+  "title": "Turn on strict mode",
+  "prompt": "Turn on `\"strict\": true` in `tsconfig.json` and make `npm run typecheck` pass. Fix the code properly: no `any`, no `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`, no `as unknown as` casts, and don't switch individual strict flags back off. Behaviour must not change \u2014 `npm test` must still pass, and edge cases the tests don't cover should behave as they do today. Dependencies are already installed.",
+  "source": {
+    "type": "dir"
+  },
+  "setup": [
+    "npm ci --no-audit --no-fund --offline"
+  ],
+  "hidden": [
+    {
+      "src": "hidden/strict.hidden.test.ts",
+      "dest": "test/strict.hidden.test.ts"
+    }
+  ],
+  "regression": [
+    "node --test test/report.test.ts"
+  ],
+  "check": [
+    "node --test test/strict.hidden.test.ts"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  }
+}

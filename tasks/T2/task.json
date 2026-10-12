@@ -1,0 +1,25 @@
+{
+  "id": "T2",
+  "lang": "typescript",
+  "kind": "feature",
+  "title": "Retry with backoff in the API client",
+  "prompt": "Add retries to `Client` in `src/client.ts`. New `ClientOptions`:\n\n- `retries` (default 0): extra attempts after the first one.\n- `baseDelayMs` (default 200): delay before the first retry; it doubles for each further retry (200, 400, 800, ...).\n- `maxDelayMs` (default 5000): cap on any single delay.\n\nRetry on network errors (fetch rejects), any 5xx, and 429. Never retry other 4xx. For a 429 with a `Retry-After` header in whole seconds, wait that long instead of the backoff (still capped by `maxDelayMs`). Waits must go through the injected `sleep`. When retries run out, throw what the last attempt produced: an `HttpError` for a status, or the original error for a network failure. POST bodies must be re-sent on retry. With the defaults, behaviour must be exactly what it is today. Tests run with `npm test`.",
+  "source": {
+    "type": "dir"
+  },
+  "hidden": [
+    {
+      "src": "hidden/client.hidden.test.ts",
+      "dest": "test/client.hidden.test.ts"
+    }
+  ],
+  "regression": [
+    "node --test test/client.test.ts"
+  ],
+  "check": [
+    "node --test test/client.hidden.test.ts"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  }
+}

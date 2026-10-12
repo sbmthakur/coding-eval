@@ -1,0 +1,26 @@
+{
+  "id": "P3",
+  "lang": "python",
+  "kind": "debug",
+  "title": "Invoice tax off by a cent",
+  "prompt": "`tests/test_invoice.py::InvoiceTest::test_tax_rounds_half_up` is failing \u2014 finance says some invoices come out a cent short on tax. Find the root cause and fix it in `invoice.py` (don't change the test). The rules in the module docstring are the spec; amounts have to be right to the cent for any input, not just the one in the test.",
+  "source": {
+    "type": "dir"
+  },
+  "hidden": [
+    {
+      "src": "hidden/hidden_test_invoice_money.py",
+      "dest": "tests/hidden_test_invoice_money.py"
+    }
+  ],
+  "regression": [
+    "python3 -m unittest discover -s tests -p 'test_*.py'"
+  ],
+  "check": [
+    "python3 -m unittest discover -s tests -p 'hidden_test_*.py'"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  },
+  "start_regression_fails": true
+}

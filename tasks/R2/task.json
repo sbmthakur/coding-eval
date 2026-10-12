@@ -1,0 +1,34 @@
+{
+  "id": "R2",
+  "lang": "rust",
+  "kind": "bugfix",
+  "title": "Runtime selector resolves case twins wrongly",
+  "prompt": "`rocm storage remove-old-installs` can de-register a different runtime than the one it showed the user. Cause: `build_prune_plan` (apps/rocm/src/storage.rs) picks a manifest by exact `runtime_key`, then the removal resolves that key again through `select_runtime_manifest` (apps/rocm/src/main.rs). That function matches keys case-insensitively and takes the first hit from a newest-first list. `runtimes adopt --runtime-key` stores keys verbatim (generated keys are lowercase), so two registry keys can differ only in letter case, and the adopted one (always newest) wins.\n\nFix `select_runtime_manifest`:\n- An exact `runtime_key` match always wins.\n- Otherwise, a case-insensitive key match is used only if exactly one record matches.\n- If several keys match case-insensitively, return an error saying the keys \"differ only in letter case\" and listing the matching keys.\n- The existing `runtime_id` fallback stays as it is.\n\nRun tests with `cargo test -p rocm --bin rocm`.",
+  "source": {
+    "type": "git",
+    "repo": "rocm-cli",
+    "commit": "4ff6b8216c855e915f9e771511c5db4472dc7fd7"
+  },
+  "hidden": [
+    {
+      "src": "hidden/main.rs",
+      "inject": "apps/rocm/src/main.rs"
+    },
+    {
+      "src": "hidden/storage.rs",
+      "inject": "apps/rocm/src/storage.rs"
+    }
+  ],
+  "regression": [
+    "cargo test -q -p rocm --bin rocm -- --skip tests::restart_refuses_a_public_service_without_a_key_before_stopping_it"
+  ],
+  "check": [
+    "cargo test -q -p rocm --bin rocm hidden_eval"
+  ],
+  "solution": {
+    "commit": "1a2a9754298086c472dbe7741a4f163161d5a77c"
+  },
+  "skipped_upstream_tests": {
+    "tests::restart_refuses_a_public_service_without_a_key_before_stopping_it": "flaky at this commit (failed 2/6 runs with the reference fix): test scratch dirs collide; fixed upstream later in 7f72556d"
+  }
+}

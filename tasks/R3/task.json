@@ -1,0 +1,37 @@
+{
+  "id": "R3",
+  "lang": "rust",
+  "kind": "bugfix",
+  "title": "Quote args in approval previews",
+  "prompt": "In rocm-dash-tui, approval-dialog previews and job-console titles build the command line with `args.join(\" \")`. An argument containing a space, like `--prefix \"/mnt/my folder\"`, then looks like two arguments, so the approval dialog misrepresents what will run. This is display only; the spawned process already gets the args as a `Vec<String>`.\n\nAdd two functions to `crates/rocm-dash-tui/src/ui/exec.rs`:\n- `pub fn quote_display_arg(value: &str) -> String` \u2014 wraps a value in double quotes if it is empty or contains whitespace, `\"`, or any of `[ ] ( ) & ; |`, escaping inner `\"` as `\\\"`. Otherwise it returns the value unchanged.\n- `pub fn display_args(args: &[String]) -> String` \u2014 joins the args with single spaces, quoting each one as above.\n\nUse `display_args` at every place in `crates/rocm-dash-tui/src/ui` that currently joins args with a bare space for display. Run tests with `cargo test -p rocm-dash-tui`.",
+  "source": {
+    "type": "git",
+    "repo": "rocm-cli",
+    "commit": "5f72ac6a839e57f983ec475fa0b37d1883497cf7"
+  },
+  "hidden": [
+    {
+      "src": "hidden/exec.rs",
+      "inject": "crates/rocm-dash-tui/src/ui/exec.rs"
+    },
+    {
+      "src": "hidden/hidden_r3.rs",
+      "dest": "crates/rocm-dash-tui/tests/hidden_r3.rs"
+    },
+    {
+      "src": "hidden/no_bare_join.sh",
+      "dest": ".hidden/no_bare_join.sh"
+    }
+  ],
+  "regression": [
+    "cargo test -q -p rocm-dash-tui"
+  ],
+  "check": [
+    "cargo test -q -p rocm-dash-tui --lib hidden_eval",
+    "cargo test -q -p rocm-dash-tui --test hidden_r3",
+    "sh .hidden/no_bare_join.sh"
+  ],
+  "solution": {
+    "commit": "5c4f401d53bac8d406cc3ab5c97fd4ed5ad05fcb"
+  }
+}

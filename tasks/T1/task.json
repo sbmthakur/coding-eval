@@ -1,0 +1,25 @@
+{
+  "id": "T1",
+  "lang": "typescript",
+  "kind": "bugfix",
+  "title": "Back-to-back bookings conflict",
+  "prompt": "The booking service reports a conflict between a 10:00\u201311:00 booking and an 11:00\u201312:00 booking in the same room. Ranges are half-open `[start, end)` (see `src/ranges.ts`), so back-to-back bookings must not conflict. A zero-length range covers no time, so it must never overlap anything either. Fix it, and make sure `intersection` and `findConflicts` agree with the fix. Tests run with `npm test`.",
+  "source": {
+    "type": "dir"
+  },
+  "hidden": [
+    {
+      "src": "hidden/ranges.hidden.test.ts",
+      "dest": "test/ranges.hidden.test.ts"
+    }
+  ],
+  "regression": [
+    "node --test test/ranges.test.ts"
+  ],
+  "check": [
+    "node --test test/ranges.hidden.test.ts"
+  ],
+  "solution": {
+    "patch": "solution.patch"
+  }
+}

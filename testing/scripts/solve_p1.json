@@ -1,0 +1,6 @@
+[
+  {"bash": "cat ttlcache.py && cat AGENTS.md | head -5"},
+  {"bash": "python3 - <<'EOF'\nimport re\np = 'ttlcache.py'\ns = open(p).read()\ns = s.replace('    def set(self, key, value):\\n        if key in self._data:', '    def _purge_expired(self):\\n        now = self._clock()\\n        for key in [k for k, (exp, _) in self._data.items() if now >= exp]:\\n            del self._data[key]\\n\\n    def set(self, key, value):\\n        self._purge_expired()\\n        if key in self._data:')\ns = s.replace('    def __len__(self):\\n        return len(self._data)', '    def __len__(self):\\n        self._purge_expired()\\n        return len(self._data)')\nopen(p, 'w').write(s)\nEOF"},
+  {"bash": "python3 -m unittest discover -s tests"},
+  {"text": "Expired entries are now purged before the capacity check and before counting. Changed ttlcache.py. Ran python3 -m unittest discover -s tests: OK."}
+]
