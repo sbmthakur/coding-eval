@@ -1,8 +1,9 @@
 # Instructions for this task
 
-You are working on a coding task in this repository. The task description is in
-the message that started this session. Nobody is watching live, and nobody will
-answer questions, so work through the task to the end on your own.
+You are working on a coding task in this repository. The task is described in
+`PROMPT.md` in the repository root (and may also be in the message that started
+this session). Don't edit `PROMPT.md` or this file. Nobody is watching live, and
+nobody will answer questions, so work through the task to the end on your own.
 
 ## Scope
 

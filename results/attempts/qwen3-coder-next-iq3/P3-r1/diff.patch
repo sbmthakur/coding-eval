@@ -1,0 +1,33 @@
+diff --git a/invoice.py b/invoice.py
+index e55289e..f4d5de7 100644
+--- a/invoice.py
++++ b/invoice.py
+@@ -11,6 +11,12 @@ Rules (from finance):
+ Prices and percentages arrive as strings straight from the order form,
+ e.g. "19.99" and "8.25".
+ """
++from decimal import Decimal, ROUND_HALF_UP
++
++
++def round_to_cent(value):
++    """Round a Decimal to the cent using half-up rounding."""
++    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+ 
+ 
+ class Line:
+@@ -33,10 +39,11 @@ class Invoice:
+ 
+     def totals(self):
+         subtotal = sum(line.amount for line in self.lines)
+-        discount = round(subtotal * self.discount_pct / 100, 2)
+-        tax = round((subtotal - discount) * self.tax_pct / 100, 2)
+-        total = subtotal - discount + tax
+-        return {"subtotal": subtotal, "discount": discount, "tax": tax, "total": total}
++        subtotal_dec = Decimal(str(subtotal))
++        discount_dec = round_to_cent(subtotal_dec * Decimal(str(self.discount_pct)) / 100)
++        tax_dec = round_to_cent((subtotal_dec - discount_dec) * Decimal(str(self.tax_pct)) / 100)
++        total_dec = subtotal_dec - discount_dec + tax_dec
++        return {"subtotal": float(subtotal), "discount": float(discount_dec), "tax": float(tax_dec), "total": float(total_dec)}
+ 
+     def render(self):
+         t = self.totals()

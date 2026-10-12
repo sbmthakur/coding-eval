@@ -1,0 +1,62 @@
+diff --git a/logsum.py b/logsum.py
+index 5912ca3..5efa461 100644
+--- a/logsum.py
++++ b/logsum.py
+@@ -81,11 +81,44 @@ def render_text(summary, top):
+     return "\n".join(out)
+ 
+ 
++def render_json(summary, top):
++    import json
++    
++    # Build levels dict with all levels (including 0s)
++    levels = {level: summary["levels"].get(level, 0) for level in LEVELS}
++    
++    # Build top_services list
++    top_services = [
++        {"service": service, "count": count}
++        for service, count in summary["services"].most_common(top)
++    ]
++    
++    # Build span (null if no entries)
++    if summary["first"] is not None:
++        span = {
++            "first": summary["first"].strftime("%Y-%m-%dT%H:%M:%SZ"),
++            "last": summary["last"].strftime("%Y-%m-%dT%H:%M:%SZ"),
++        }
++    else:
++        span = None
++    
++    result = {
++        "entries": sum(summary["levels"].values()),
++        "span": span,
++        "levels": levels,
++        "top_services": top_services,
++        "malformed": summary["malformed"],
++    }
++    
++    return json.dumps(result, separators=(",", ": "))
++
++
+ def main(argv=None):
+     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     ap.add_argument("logfile", nargs="?", help="log file (default: stdin)")
+     ap.add_argument("--min-level", default="DEBUG", choices=LEVELS)
+     ap.add_argument("--top", type=int, default=5, help="services to list")
++    ap.add_argument("--json", action="store_true", help="output in JSON format")
+     args = ap.parse_args(argv)
+ 
+     if args.logfile:
+@@ -93,7 +126,11 @@ def main(argv=None):
+             summary = summarise(f, args.min_level)
+     else:
+         summary = summarise(sys.stdin, args.min_level)
+-    print(render_text(summary, args.top))
++    
++    if args.json:
++        print(render_json(summary, args.top))
++    else:
++        print(render_text(summary, args.top))
+     return 0
+ 
+ 

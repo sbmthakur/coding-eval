@@ -51,8 +51,8 @@ AGENTS.md                instructions for the model under test; the runner
                          copies it into every task workspace
 tasks/<ID>/task.json     prompt, source, hidden-test wiring, checks
 tasks/<ID>/repo/         starting repo (Python/TypeScript tasks)
-tasks/<ID>/hidden/       hidden tests, never shown to the agent
-tasks/<ID>/solution.patch  reference fix, used only by validate.py
+PROMPT.md                the single prompt a model under test follows
+results/                 scored runs: summaries, per-attempt records, diffs, reports
 tasklib.py               build workspace / add hidden tests / score
 validate.py              proves every task is fair (see below)
 run.py                   runs a model through an agent harness; writes results/
@@ -60,6 +60,15 @@ harnesses.py             agent adapters (opencode, generic command)
 sandbox.py               bubblewrap sandbox, model bridge, leak pre-flight
 testing/                 mock model server and the runner self-test
 ```
+
+## Hidden tests and solutions
+
+Hidden tests and reference solutions are **not in this repository**. Publishing them
+would let models see the answers, or train on them. They live in a separate
+answers folder, laid out as `<ID>/hidden/` and `<ID>/solution.patch`. Point the suite
+at it with `CODING_ANSWERS` (default `../coding-answers`). You need it only for
+scoring and validation. Raw score logs are kept out of `results/` for the same
+reason.
 
 ## Validating the tasks
 
@@ -81,6 +90,32 @@ Rust tasks share a per-task build cache under `.cache/target/` so attempts
 don't pay for a cold build.
 
 ## Running a model
+
+### Quick start
+
+Open your agent in this folder (`coding/`) and send it:
+
+```
+Read PROMPT.md and follow it.
+```
+
+`PROMPT.md` has the model pick a name and run `python3 run.py setup <name>`. That
+creates `solutions/<name>/` with one git repo per task. The model then:
+- solves each task in its own folder and writes `SOLUTION.md` there;
+- writes `solutions/<name>/REPORT.md` covering the whole run.
+
+To score the run, put the answers folder back (or set `CODING_ANSWERS`) and run:
+
+```bash
+python3 run.py score-all --label <name>
+```
+
+This writes the official results to `solutions/<name>/EVALUATION.md`, and also to
+`results/`. `solutions/` is gitignored.
+
+The rest of this section covers the other ways to run: one task at a time, in a
+sandbox, or fully automated.
+
 
 Start the model server on `localhost:8080` (any OpenAI-compatible server; llama.cpp's
 `/props` is read for the model name and context size if present), then:
@@ -124,6 +159,10 @@ and the internet do not exist inside the sandbox. Three layers back this up:
    package installs, and paths outside the workspace.
 
 Scoring runs model-written code, so it runs in a second sandbox with no network at all.
+
+Every workspace also gets the task as `PROMPT.md`, committed in the starting state
+like `AGENTS.md`, so neither counts as a change. To start an agent, send it one line:
+`Read AGENTS.md, then do the task in PROMPT.md.`
 
 Every workspace gets this suite's `AGENTS.md` (instructions for the model under test),
 replacing any `AGENTS.md` the repo ships. rocm-cli's own file is an upstream-contribution

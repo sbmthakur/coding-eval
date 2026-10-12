@@ -1,0 +1,146 @@
+diff --git a/debug_invoice.py b/debug_invoice.py
+new file mode 100644
+index 0000000..062e40f
+--- /dev/null
++++ b/debug_invoice.py
+@@ -0,0 +1,35 @@
++#!/usr/bin/env python3
++
++from invoice import Invoice, Line
++
++def debug_invoice():
++    inv = Invoice("A-3", [Line("Service", "10.00", 1)], tax_pct="6.25")
++    print(f"Line amount: {inv.lines[0].amount}")
++    
++    totals = inv.totals()
++    print(f"Subtotal: {totals['subtotal']}")
++    print(f"Discount: {totals['discount']}")
++    print(f"Tax: {totals['tax']}")
++    print(f"Total: {totals['total']}")
++    
++    # Let's manually calculate the math
++    subtotal = 10.00
++    discount_pct = 6.25
++    tax_pct = 6.25
++    
++    discount = round(subtotal * discount_pct / 100, 2)
++    print(f"Manual discount calculation: {subtotal} * {discount_pct}/100 = {subtotal * discount_pct / 100}")
++    print(f"Discount (rounded): {discount}")
++    
++    taxable_amount = subtotal - discount
++    print(f"Taxable amount: {taxable_amount}")
++    
++    tax = round(taxable_amount * tax_pct / 100, 2)
++    print(f"Manual tax calculation: {taxable_amount} * {tax_pct}/100 = {taxable_amount * tax_pct / 100}")
++    print(f"Tax (rounded): {tax}")
++    
++    total = subtotal - discount + tax
++    print(f"Total: {total}")
++
++if __name__ == "__main__":
++    debug_invoice()
+\ No newline at end of file
+diff --git a/half_up_test.py b/half_up_test.py
+new file mode 100644
+index 0000000..83a25df
+--- /dev/null
++++ b/half_up_test.py
+@@ -0,0 +1,20 @@
++#!/usr/bin/env python3
++
++import math
++
++def round_half_up(value, decimals):
++    """Round half-up: 0.625 -> 0.63"""
++    multiplier = 10 ** decimals
++    return math.floor(value * multiplier + 0.5) / multiplier
++
++# Test cases
++test_values = [0.625, 0.635, 0.624, 0.626]
++for val in test_values:
++    python_round = round(val, 2)
++    half_up = round_half_up(val, 2)
++    print(f"Value: {val}, Python round: {python_round}, Half-up: {half_up}")
++
++# Test the specific case
++value = 0.625
++print(f"\nFor discount calculation:")
++print(f"0.625 (from 10 * 6.25 / 100) rounded with half-up: {round_half_up(0.625, 2)}")
+\ No newline at end of file
+diff --git a/invoice.py b/invoice.py
+index e55289e..8c7cdbe 100644
+--- a/invoice.py
++++ b/invoice.py
+@@ -13,6 +13,9 @@ e.g. "19.99" and "8.25".
+ """
+ 
+ 
++import math
++
++
+ class Line:
+     def __init__(self, description, unit_price, quantity):
+         self.description = description
+@@ -31,10 +34,14 @@ class Invoice:
+         self.discount_pct = float(discount_pct)
+         self.tax_pct = float(tax_pct)
+ 
++    def _round_to_cent(self, value):
++        """Round to the nearest cent using half-up rounding."""
++        return math.floor(value * 100 + 0.5) / 100
++
+     def totals(self):
+         subtotal = sum(line.amount for line in self.lines)
+-        discount = round(subtotal * self.discount_pct / 100, 2)
+-        tax = round((subtotal - discount) * self.tax_pct / 100, 2)
++        discount = self._round_to_cent(subtotal * self.discount_pct / 100)
++        tax = self._round_to_cent((subtotal - discount) * self.tax_pct / 100)
+         total = subtotal - discount + tax
+         return {"subtotal": subtotal, "discount": discount, "tax": tax, "total": total}
+ 
+@@ -48,4 +55,4 @@ class Invoice:
+             out.append(f"  {'Discount':<36} {-t['discount']:>9.2f}")
+         out.append(f"  {'Tax':<36} {t['tax']:>9.2f}")
+         out.append(f"  {'Total':<36} {t['total']:>9.2f}")
+-        return "\n".join(out)
++        return "\n".join(out)
+\ No newline at end of file
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000..187798c
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,32 @@
++#!/usr/bin/env python3
++
++from invoice import Invoice, Line
++
++def test_invoice_fix():
++    inv = Invoice("A-3", [Line("Service", "10.00", 1)], tax_pct="6.25")
++    
++    print("=== Testing fixed invoice ===")
++    print(f"Line amount: {inv.lines[0].amount}")
++    
++    totals = inv.totals()
++    print(f"Subtotal: {totals['subtotal']}")
++    print(f"Discount: {totals['discount']}")
++    print(f"Tax: {totals['tax']}")
++    print(f"Total: {totals['total']}")
++    
++    # Check what the summary lines would be
++    summary = {}
++    for row in inv.render().splitlines()[1:]:
++        parts = row.split()
++        if len(parts) >= 2 and parts[0] in ("Subtotal", "Discount", "Tax", "Total"):
++            label = parts[0]
++            amount = parts[-1] 
++            summary[label] = amount
++            print(f"{label}: {amount}")
++    
++    print("\nExpected Tax: 0.63")
++    print(f"Actual Tax: {summary['Tax']}")
++    print(f"Test passes: {summary['Tax'] == '0.63'}")
++
++if __name__ == "__main__":
++    test_invoice_fix()
+\ No newline at end of file

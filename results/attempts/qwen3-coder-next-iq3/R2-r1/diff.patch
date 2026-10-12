@@ -1,0 +1,65 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..d599882 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11747,28 +11747,49 @@ fn select_runtime_manifest<'a>(
+         bail!("runtime selector must not be empty");
+     }
+ 
+-    if let Some(manifest) = manifests
+-        .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
+-    {
++    // First, try exact (case-sensitive) match for runtime_key
++    if let Some(manifest) = manifests.iter().find(|manifest| manifest.runtime_key == selector) {
+         return Ok(manifest);
+     }
+ 
+-    let matches = manifests
++    // Collect all case-insensitive matches for runtime_key
++    let case_insensitive_matches: Vec<_> = manifests
+         .iter()
+-        .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+-        .collect::<Vec<_>>();
+-    match matches.as_slice() {
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect();
++
++    match case_insensitive_matches.as_slice() {
+         [manifest] => Ok(manifest),
+-        [] => bail!("installed runtime not found: {selector}"),
++        [] => {
++            // No case-insensitive matches for runtime_key, try runtime_id
++            let id_matches: Vec<_> = manifests
++                .iter()
++                .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
++                .collect();
++            match id_matches.as_slice() {
++                [manifest] => Ok(manifest),
++                [] => bail!("installed runtime not found: {selector}"),
++                _ => {
++                    let keys = id_matches
++                        .iter()
++                        .map(|m| m.runtime_key.as_str())
++                        .collect::<Vec<_>>()
++                        .join(", ");
++                    bail!(
++                        "runtime selector `{selector}` matches multiple installed runtimes; activate one by runtime_key: {keys}"
++                    );
++                }
++            }
++        }
+         _ => {
+-            let keys = matches
++            // Multiple case-insensitive matches for runtime_key - they differ only in case
++            let keys = case_insensitive_matches
+                 .iter()
+                 .map(|manifest| manifest.runtime_key.as_str())
+                 .collect::<Vec<_>>()
+                 .join(", ");
+             bail!(
+-                "runtime selector `{selector}` matches multiple installed runtimes; activate one by runtime_key: {keys}"
++                "runtime selector `{selector}` matches multiple keys that differ only in letter case: {keys}"
+             );
+         }
+     }

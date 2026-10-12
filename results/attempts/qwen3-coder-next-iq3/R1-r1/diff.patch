@@ -1,0 +1,27 @@
+diff --git a/crates/rocm-core/src/disk_space.rs b/crates/rocm-core/src/disk_space.rs
+index da5dc36..13ed830 100644
+--- a/crates/rocm-core/src/disk_space.rs
++++ b/crates/rocm-core/src/disk_space.rs
+@@ -290,6 +290,22 @@ pub fn format_bytes(bytes: u64) -> String {
+         value /= 1024.0;
+         unit += 1;
+     }
++    // After the loop, check if the value would round to 1024.0 or more when
++    // formatted with one decimal place. The rounding threshold for .1 precision
++    // is 0.05, so if value >= 1024.0 - 0.05, it would round to 1024.0 or more.
++    // However, we want the *actual* value to be less than 1024.0 for it to stay
++    // in the current unit. Since the loop only exits when value < 1024.0, we
++    // need to check if value is close enough to 1024.0 that it would round up.
++    // A value of 1023.95 or more would round to 1024.0 with .1 precision.
++    if unit > 0 {
++        // Check if value would round to >= 1024.0 with 1 decimal place
++        // This happens when value >= 1023.95 (rounds up) or value >= 1024.0 exactly
++        // We use 1023.95 as the threshold for rounding up to 1024.0
++        if value >= 1023.95 && unit + 1 < UNITS.len() {
++            value /= 1024.0;
++            unit += 1;
++        }
++    }
+     if unit == 0 {
+         format!("{bytes} B")
+     } else {
