@@ -1,0 +1,75 @@
+diff --git a/src/autosave.ts b/src/autosave.ts
+index 229f3d4..602aa9a 100644
+--- a/src/autosave.ts
++++ b/src/autosave.ts
+@@ -16,7 +16,7 @@ export class AutoSaver<T> {
+   private readonly delayMs: number;
+   private readonly onError: (err: unknown) => void;
+   private timer: ReturnType<typeof setTimeout> | null = null;
+-  private pending: { value: T } | null = null;
++  private pending: T | null = null;
+   private inFlight: Promise<void> | null = null;
+   saves = 0;
+ 
+@@ -28,11 +28,11 @@ export class AutoSaver<T> {
+ 
+   /** Queue `value` to be saved once input pauses for `delayMs`. */
+   schedule(value: T): void {
+-    this.pending = { value };
++    this.pending = value;
+     if (this.timer !== null) clearTimeout(this.timer);
+     this.timer = setTimeout(() => {
+       this.timer = null;
+-      void this.run();
++      void this.savePending();
+     }, this.delayMs);
+   }
+ 
+@@ -41,19 +41,25 @@ export class AutoSaver<T> {
+     return this.pending !== null || this.inFlight !== null || this.timer !== null;
+   }
+ 
+-  private async run(): Promise<void> {
+-    if (this.inFlight) return;
+-    const next = this.pending;
+-    if (next === null) return;
++  private async savePending(): Promise<void> {
++    // Never save concurrently; a save in flight keeps any newer value queued
++    // via `schedule` and picks it up once it settles.
++    if (this.inFlight !== null) return;
++    const value = this.pending;
++    if (value === null) return;
+     this.pending = null;
+-    this.inFlight = this.save(next.value);
++    const promise = this.save(value);
++    this.inFlight = promise;
+     try {
+-      await this.inFlight;
++      await promise;
+       this.saves++;
+-      this.inFlight = null;
+     } catch (err) {
++      // A failed save must not stop later saves; surface it and move on.
++      this.inFlight = null;
+       this.onError(err);
++      return;
+     }
++    this.inFlight = null;
+   }
+ 
+   /** Save any pending value now. Resolves once it has been written. */
+@@ -62,6 +68,13 @@ export class AutoSaver<T> {
+       clearTimeout(this.timer);
+       this.timer = null;
+     }
+-    await this.run();
++    if (this.inFlight !== null) {
++      await this.inFlight;
++    }
++    // If a newer value arrived while the previous save was in flight, save it
++    // now too — flush resolves only once everything pending has been written.
++    if (this.pending !== null) {
++      await this.savePending();
++    }
+   }
+ }

@@ -1,0 +1,13 @@
+diff --git a/src/ranges.ts b/src/ranges.ts
+index d6dbda0..c9c0c43 100644
+--- a/src/ranges.ts
++++ b/src/ranges.ts
+@@ -30,7 +30,7 @@ export function duration(r: Range): number {
+ }
+ 
+ export function overlaps(a: Range, b: Range): boolean {
+-  return a.start <= b.end && b.start <= a.end;
++  return Math.max(a.start, b.start) < Math.min(a.end, b.end);
+ }
+ 
+ /** The part of `a` and `b` both cover, or null when they don't overlap. */

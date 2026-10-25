@@ -1,0 +1,110 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..8d615a8 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11749,11 +11749,30 @@ fn select_runtime_manifest<'a>(
+ 
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            let keys = key_matches
++                .iter()
++                .map(|manifest| manifest.runtime_key.as_str())
++                .collect::<Vec<_>>()
++                .join(", ");
++            bail!(
++                "runtime selector `{selector}` is ambiguous: installed runtime keys differ only in letter case; activate one by its exact runtime_key: {keys}"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33774,6 +33793,73 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    /// Two registry keys that differ only in letter case (e.g. an adopted key
++    /// stored verbatim against a generated lowercase one) must not let a
++    /// case-insensitive match silently resolve to the wrong runtime.
++    #[test]
++    fn select_runtime_manifest_prefers_exact_key_and_flags_case_twin_ambiguity() {
++        let lowercase = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let uppercase = test_runtime_manifest_for_update(
++            "RELEASE-PIP-GFX120X-ALL-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        // Newest-first ordering, so the case-twin that is *not* the exact key
++        // comes first — the registry shape that used to shadow the exact key.
++        let manifests = vec![uppercase, lowercase];
++
++        // An exact key always wins, regardless of list order.
++        assert_eq!(
++            select_runtime_manifest(&manifests, "release-pip-gfx120x-all-7-13-0")
++                .unwrap()
++                .runtime_key,
++            "release-pip-gfx120x-all-7-13-0"
++        );
++        assert_eq!(
++            select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL-7-13-0")
++                .unwrap()
++                .runtime_key,
++            "RELEASE-PIP-GFX120X-ALL-7-13-0"
++        );
++
++        // A selector that matches both keys only in case is ambiguous and must
++        // name the colliding keys rather than silently picking the first.
++        let error = select_runtime_manifest(&manifests, "Release-Pip-Gfx120x-All-7-13-0")
++            .unwrap_err()
++            .to_string();
++        assert!(error.contains("differ only in letter case"), "{error}");
++        assert!(error.contains("release-pip-gfx120x-all-7-13-0"), "{error}");
++        assert!(error.contains("RELEASE-PIP-GFX120X-ALL-7-13-0"), "{error}");
++
++        // A single case-insensitive key match still resolves when no exact
++        // match exists (the convenience case).
++        let only = vec![test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        )];
++        assert_eq!(
++            select_runtime_manifest(&only, "RELEASE-PIP-GFX120X-ALL-7-13-0")
++                .unwrap()
++                .runtime_key,
++            "release-pip-gfx120x-all-7-13-0"
++        );
++
++        // The runtime_id fallback is untouched: an id shared by two runtimes
++        // still reports the id ambiguity, not the key ambiguity.
++        let id_error = select_runtime_manifest(&manifests, "therock-release:gfx120X-all")
++            .unwrap_err()
++            .to_string();
++        assert!(id_error.contains("matches multiple installed runtimes"), "{id_error}");
++    }
++
+     #[test]
+     fn runtime_activation_rejects_unusable_manifest() -> Result<()> {
+         let (root, paths) = test_paths("runtime-unusable");

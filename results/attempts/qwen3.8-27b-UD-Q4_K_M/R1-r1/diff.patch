@@ -1,0 +1,39 @@
+diff --git a/crates/rocm-core/src/disk_space.rs b/crates/rocm-core/src/disk_space.rs
+index da5dc36..66d803d 100644
+--- a/crates/rocm-core/src/disk_space.rs
++++ b/crates/rocm-core/src/disk_space.rs
+@@ -286,7 +286,11 @@ pub fn format_bytes(bytes: u64) -> String {
+     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+     let mut value = bytes as f64;
+     let mut unit = 0;
+-    while value >= 1024.0 && unit + 1 < UNITS.len() {
++    // Promote while the value AS PRINTED would reach 1024, not merely while the
++    // raw value does: 1_048_575 bytes is 1023.999… KiB, which `{:.1}` renders
++    // as "1024.0 KiB". Comparing the rounded tenths keeps every size in the
++    // unit it belongs to.
++    while unit + 1 < UNITS.len() && (value * 10.0).round() >= 10_240.0 {
+         value /= 1024.0;
+         unit += 1;
+     }
+@@ -423,6 +427,21 @@ mod tests {
+         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
+     }
+ 
++    #[test]
++    fn format_bytes_steps_up_instead_of_printing_1024_of_the_smaller_unit() {
++        assert_eq!(format_bytes(1023), "1023 B");
++        assert_eq!(format_bytes(1024), "1.0 KiB");
++        assert_eq!(format_bytes(1_048_524), "1023.9 KiB");
++        assert_eq!(format_bytes(1_048_525), "1.0 MiB");
++        assert_eq!(format_bytes(1_048_575), "1.0 MiB");
++        assert_eq!(format_bytes(1_048_576), "1.0 MiB");
++        assert_eq!(format_bytes(1_073_689_395), "1023.9 MiB");
++        assert_eq!(format_bytes(1_073_689_396), "1.0 GiB");
++        assert_eq!(format_bytes(1_073_741_823), "1.0 GiB");
++        assert_eq!(format_bytes(1_099_511_627_775), "1.0 TiB");
++        assert_eq!(format_bytes(1_099_511_627_776), "1.0 TiB");
++    }
++
+     #[test]
+     fn extracted_size_uses_conservative_multiplier() {
+         assert_eq!(estimated_extracted_size(1_000), 4_000);

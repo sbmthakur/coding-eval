@@ -67,7 +67,7 @@ class OpenCode(Harness):
         return env
 
     def command(self, prompt):
-        return ["opencode", "run", "--pure", "--auto", "--format", "json", "-m", "local/model", prompt]
+        return ["opencode", "run", "--standalone", "--auto", "--format", "json", "-m", "local/model", prompt]
 
     def parse(self, stdout, stderr):
         commands, tool_calls, texts, errors = [], {}, [], []
@@ -83,9 +83,11 @@ class OpenCode(Harness):
                 tool = part.get("tool", "?")
                 tool_calls[tool] = tool_calls.get(tool, 0) + 1
                 state = part.get("state", {})
-                if tool == "bash":
+                if tool in ("bash", "shell"):  # renamed to "shell" in opencode v2
+                    meta = state.get("metadata", {})
+                    exit_code = meta.get("exit", meta.get("metadata", {}).get("exit"))
                     commands.append({"command": state.get("input", {}).get("command", ""),
-                                     "exit": state.get("metadata", {}).get("exit")})
+                                     "exit": exit_code})
                 elif tool in ("write", "edit", "patch", "multiedit"):
                     path = state.get("input", {}).get("filePath") or state.get("input", {}).get("path")
                     commands.append({"command": f"<{tool}> {path}", "exit": None})

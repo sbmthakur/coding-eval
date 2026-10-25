@@ -1,0 +1,36 @@
+diff --git a/ttlcache.py b/ttlcache.py
+index a1d6f25..dabfc77 100644
+--- a/ttlcache.py
++++ b/ttlcache.py
+@@ -37,19 +37,27 @@ class TTLCache:
+         self._data.move_to_end(key)
+         return value
+ 
++    def _purge_expired(self):
++        for key in list(self._data):
++            expires_at, _ = self._data[key]
++            if self._expired(expires_at):
++                del self._data[key]
++
+     def set(self, key, value):
+         if key in self._data:
+             del self._data[key]
+-        elif len(self._data) >= self.capacity:
+-            self._data.popitem(last=False)
+-            self.evictions += 1
++        else:
++            self._purge_expired()
++            if len(self._data) >= self.capacity:
++                self._data.popitem(last=False)
++                self.evictions += 1
+         self._data[key] = (self._clock() + self.ttl, value)
+ 
+     def __contains__(self, key):
+         return self.get(key, _MISSING) is not _MISSING
+ 
+     def __len__(self):
+-        return len(self._data)
++        return sum(1 for exp, _ in self._data.values() if not self._expired(exp))
+ 
+     def keys(self):
+         """Live keys, least recently used first."""

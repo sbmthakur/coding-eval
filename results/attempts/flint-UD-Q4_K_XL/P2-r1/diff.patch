@@ -1,0 +1,58 @@
+diff --git a/logsum.py b/logsum.py
+index 5912ca3..70e9865 100644
+--- a/logsum.py
++++ b/logsum.py
+@@ -10,6 +10,7 @@ Blank lines and lines starting with '#' are ignored. Lines that don't parse
+ are counted as malformed and otherwise skipped.
+ """
+ import argparse
++import json
+ import sys
+ from collections import Counter
+ from datetime import datetime
+@@ -81,11 +82,33 @@ def render_text(summary, top):
+     return "\n".join(out)
+ 
+ 
++def render_json(summary, top):
++    first = summary["first"]
++    last = summary["last"]
++    span = None
++    if first is not None:
++        span = {
++            "first": first.strftime("%Y-%m-%dT%H:%M:%SZ"),
++            "last": last.strftime("%Y-%m-%dT%H:%M:%SZ"),
++        }
++    return json.dumps({
++        "entries": sum(summary["levels"].values()),
++        "span": span,
++        "levels": {level: summary["levels"][level] for level in LEVELS},
++        "top_services": [
++            {"service": service, "count": count}
++            for service, count in summary["services"].most_common(top)
++        ],
++        "malformed": summary["malformed"],
++    })
++
++
+ def main(argv=None):
+     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     ap.add_argument("logfile", nargs="?", help="log file (default: stdin)")
+     ap.add_argument("--min-level", default="DEBUG", choices=LEVELS)
+     ap.add_argument("--top", type=int, default=5, help="services to list")
++    ap.add_argument("--json", action="store_true", help="print summary as JSON")
+     args = ap.parse_args(argv)
+ 
+     if args.logfile:
+@@ -93,7 +116,10 @@ def main(argv=None):
+             summary = summarise(f, args.min_level)
+     else:
+         summary = summarise(sys.stdin, args.min_level)
+-    print(render_text(summary, args.top))
++    if args.json:
++        print(render_json(summary, args.top))
++    else:
++        print(render_text(summary, args.top))
+     return 0
+ 
+ 

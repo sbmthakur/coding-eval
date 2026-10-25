@@ -1,0 +1,103 @@
+diff --git a/src/cache.ts b/src/cache.ts
+index 2913ce8..0c46ded 100644
+--- a/src/cache.ts
++++ b/src/cache.ts
+@@ -3,8 +3,8 @@
+ export type PriceLoader = () => Promise<Record<string, number>>;
+ 
+ export class PriceCache {
+-  private prices: Map<string, number>;
+-  private loadedAt: number;
++  private prices: Map<string, number> | undefined;
++  private loadedAt = 0;
+   private readonly loader: PriceLoader;
+   private readonly maxAgeMs: number;
+   private readonly now: () => number;
+@@ -24,17 +24,25 @@ export class PriceCache {
+     this.loadedAt = this.now();
+   }
+ 
+-  async price(sku: string): Promise<number> {
++  private async ensureFresh(): Promise<Map<string, number>> {
+     if (this.stale()) await this.refresh();
+-    const cents = this.prices.get(sku);
++    const prices = this.prices;
++    if (prices === undefined) throw new Error("price table not loaded");
++    return prices;
++  }
++
++  async price(sku: string): Promise<number> {
++    const prices = await this.ensureFresh();
++    const cents = prices.get(sku);
+     if (cents === undefined) throw new Error(`no price for ${sku}`);
+     return cents;
+   }
+ 
+   /** Price, or `fallback` for an unknown SKU. */
+   async priceOr(sku: string, fallback: number): Promise<number> {
+-    if (this.stale()) await this.refresh();
+-    return this.prices.has(sku) ? this.prices.get(sku) : fallback;
++    const prices = await this.ensureFresh();
++    const cents = prices.get(sku);
++    return cents === undefined ? fallback : cents;
+   }
+ }
+ 
+@@ -44,7 +52,7 @@ export function withDiscount(this: void, cents: number, pct: number): number {
+ 
+ export const formatters = {
+   currency: "USD",
+-  format(cents) {
++  format(cents: number) {
+     return `${this.currency} ${(cents / 100).toFixed(2)}`;
+   },
+ };
+diff --git a/src/report.ts b/src/report.ts
+index 3aadc9d..28e590a 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -21,7 +21,7 @@ export interface ReportRow {
+   shipped: string;
+ }
+ 
+-export function parseOrderRow(row) {
++export function parseOrderRow(row: string): Order {
+   const [id, customerId, placed, shipped, ...lineParts] = row.split(",");
+   const lines = lineParts.map((part) => {
+     const [sku, qty, unit] = part.split(":");
+@@ -64,10 +64,10 @@ export function buildReport(orders: Order[], customers: Customer[]): ReportRow[]
+   }));
+ }
+ 
+-export function totalsByTier(orders: Order[], customers: Customer[]) {
+-  const totals = {};
++export function totalsByTier(orders: Order[], customers: Customer[]): Partial<Record<Customer["tier"], number>> {
++  const totals: Partial<Record<Customer["tier"], number>> = {};
+   for (const order of orders) {
+-    const tier = customers.find((c) => c.id === order.customerId).tier;
++    const tier = customers.find((c) => c.id === order.customerId)!.tier;
+     totals[tier] = (totals[tier] || 0) + orderTotal(order);
+   }
+   return totals;
+@@ -82,7 +82,7 @@ export function safeParse(rows: string[]): { orders: Order[]; errors: string[] }
+       if (Number.isNaN(order.placedAt.getTime())) throw new Error(`bad date in ${order.id}`);
+       orders.push(order);
+     } catch (e) {
+-      errors.push(e.message);
++      errors.push(e instanceof Error ? e.message : String(e));
+     }
+   }
+   return { orders, errors };
+diff --git a/tsconfig.json b/tsconfig.json
+index dfdd817..19c306e 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -7,7 +7,7 @@
+     "verbatimModuleSyntax": true,
+     "erasableSyntaxOnly": true,
+     "noEmit": true,
+-    "strict": false,
++    "strict": true,
+     "types": ["node"]
+   },
+   "include": ["src", "test"]

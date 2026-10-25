@@ -1,0 +1,42 @@
+diff --git a/crates/rocm-core/src/disk_space.rs b/crates/rocm-core/src/disk_space.rs
+index da5dc36..a25603d 100644
+--- a/crates/rocm-core/src/disk_space.rs
++++ b/crates/rocm-core/src/disk_space.rs
+@@ -286,7 +286,11 @@ pub fn format_bytes(bytes: u64) -> String {
+     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+     let mut value = bytes as f64;
+     let mut unit = 0;
+-    while value >= 1024.0 && unit + 1 < UNITS.len() {
++    // `{:.1}` rounds, so a value that rounds up to a full 1024 of a unit must
++    // step up to the next unit rather than print "1024.0 KiB" — which is what
++    // the rounded text of, say, 1023.95 KiB reads as. Judge the rounded tenths,
++    // not the raw value, so a size that stays under 1024 of its unit keeps it.
++    while unit + 1 < UNITS.len() && (value * 10.0).round() >= 10_240.0 {
+         value /= 1024.0;
+         unit += 1;
+     }
+@@ -416,6 +420,24 @@ pub fn subprocess_full_disk_error(text: &str, path: &Path) -> Option<anyhow::Err
+ mod tests {
+     use super::*;
+ 
++    /// A size that rounds up to a full 1024 of a unit must step up to the next
++    /// unit instead of printing "1024.0 KiB" — and one that still rounds below
++    /// 1024 of its unit keeps it.
++    #[test]
++    fn format_bytes_promotes_instead_of_printing_1024_of_the_smaller_unit() {
++        // Just under 1 MiB: still belongs to KiB.
++        assert_eq!(format_bytes(1_048_524), "1023.9 KiB");
++        // Just over 1 MiB: must render as a whole MiB, not "1024.0 KiB".
++        assert_eq!(format_bytes(1_048_525), "1.0 MiB");
++        assert_eq!(format_bytes(1_048_575), "1.0 MiB");
++        assert_eq!(format_bytes(1_048_576), "1.0 MiB");
++        // One byte short of 1 GiB promotes to a whole GiB.
++        assert_eq!(format_bytes(1_073_741_823), "1.0 GiB");
++        // And a value that rounds down within the unit stays in it.
++        assert_eq!(format_bytes(1023), "1023 B");
++        assert_eq!(format_bytes(1024), "1.0 KiB");
++    }
++
+     #[test]
+     fn format_bytes_scales_units() {
+         assert_eq!(format_bytes(512), "512 B");
