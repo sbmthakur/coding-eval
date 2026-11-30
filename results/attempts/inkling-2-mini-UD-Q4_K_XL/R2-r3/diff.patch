@@ -1,0 +1,154 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..fb8829a 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11747,13 +11747,38 @@ fn select_runtime_manifest<'a>(
+         bail!("runtime selector must not be empty");
+     }
+ 
++    // An exact runtime_key match always wins. Registry keys are stored
++    // verbatim, so two keys can differ only in letter case; the case-insensitive
++    // first hit (newest-first) is not necessarily the record the caller named.
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    // Otherwise a case-insensitive key match is used only when exactly one
++    // record matches. Several matches mean the keys differ only in letter case
++    // and the caller must name the key exactly.
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            let keys = key_matches
++                .iter()
++                .map(|manifest| manifest.runtime_key.as_str())
++                .collect::<Vec<_>>()
++                .join(", ");
++            bail!(
++                "runtime selector `{selector}` matches multiple installed runtimes whose keys differ only in letter case: {keys}; activate one by exact runtime_key"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -37274,6 +37299,109 @@ ID_LIKE="suse opensuse"
+         );
+     }
+ 
++    #[test]
++    fn select_runtime_manifest_prefers_exact_key_over_case_insensitive_first_hit() {
++        // Generated keys are lowercase; `runtimes adopt --runtime-key` stores
++        // keys verbatim, so a case twin is stored verbatim too and is always
++        // the newest record. Selecting by case-insensitive first hit would
++        // return the adopted twin for a selector naming the original exactly.
++        let original = test_runtime_manifest_for_update(
++            "release-wheel-multi-arch-7-14-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let adopted_twin = test_runtime_manifest_for_update(
++            "Release-Wheel-Multi-Arch-7-14-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        // Newest-first: the adopted twin comes first.
++        let manifests = vec![adopted_twin, original.clone()];
++
++        let selected = select_runtime_manifest(&manifests, "release-wheel-multi-arch-7-14-0")
++            .expect("an exact runtime_key must resolve");
++        assert_eq!(selected.runtime_key, original.runtime_key);
++    }
++
++    #[test]
++    fn select_runtime_manifest_uses_case_insensitive_match_only_when_unambiguous() {
++        let lowercase = test_runtime_manifest_for_update(
++            "release-wheel-multi-arch-7-14-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let other = test_runtime_manifest_for_update(
++            "release-wheel-multi-arch-7-15-0",
++            "therock-release:gfx110X-all",
++            "gfx110X-all",
++            "7.15.0",
++        );
++        let manifests = vec![lowercase.clone(), other];
++
++        let selected = select_runtime_manifest(&manifests, "RELEASE-WHEEL-MULTI-ARCH-7-14-0")
++            .expect("a single case-insensitive key match must resolve");
++        assert_eq!(selected.runtime_key, lowercase.runtime_key);
++    }
++
++    #[test]
++    fn select_runtime_manifest_rejects_ambiguous_case_insensitive_keys() {
++        let original = test_runtime_manifest_for_update(
++            "release-wheel-multi-arch-7-14-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let adopted_twin = test_runtime_manifest_for_update(
++            "Release-Wheel-Multi-Arch-7-14-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let manifests = vec![adopted_twin.clone(), original.clone()];
++
++        let error =
++            select_runtime_manifest(&manifests, "RELEASE-WHEEL-MULTI-ARCH-7-14-0")
++                .expect_err("an ambiguous case-insensitive key match must not resolve");
++        let rendered = error.to_string();
++        assert!(
++            rendered.contains("differ only in letter case"),
++            "the error must name the case-collision, got: {rendered}"
++        );
++        assert!(
++            rendered.contains("release-wheel-multi-arch-7-14-0")
++                && rendered.contains("Release-Wheel-Multi-Arch-7-14-0"),
++            "the error must list the matching keys, got: {rendered}"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_falls_back_to_runtime_id_when_no_key_matches() {
++        let first = test_runtime_manifest_for_update(
++            "release-wheel-multi-arch-7-14-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let second = test_runtime_manifest_for_update(
++            "release-wheel-multi-arch-7-15-0",
++            "therock-release:gfx110X-all",
++            "gfx110X-all",
++            "7.15.0",
++        );
++        let manifests = vec![first, second];
++
++        let selected = select_runtime_manifest(&manifests, "therock-release:gfx120x-all")
++            .expect("a single runtime_id match must resolve");
++        assert_eq!(selected.runtime_key, "release-wheel-multi-arch-7-14-0");
++
++        let error = select_runtime_manifest(&manifests, "therock-release:gfx120X-allXYZ")
++            .expect_err("an unknown selector must still fail");
++        assert!(error.to_string().contains("installed runtime not found"));
++    }
++
+     #[test]
+     fn update_activate_summary_hints_rollback_only_when_a_previous_runtime_exists() {
+         let with_previous = RuntimeActivationResult {

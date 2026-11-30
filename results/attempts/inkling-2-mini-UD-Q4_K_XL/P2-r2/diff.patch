@@ -1,0 +1,100 @@
+diff --git a/logsum.py b/logsum.py
+index 5912ca3..4a698ce 100644
+--- a/logsum.py
++++ b/logsum.py
+@@ -10,6 +10,7 @@ Blank lines and lines starting with '#' are ignored. Lines that don't parse
+ are counted as malformed and otherwise skipped.
+ """
+ import argparse
++import json
+ import sys
+ from collections import Counter
+ from datetime import datetime
+@@ -63,6 +64,25 @@ def summarise(lines, min_level="DEBUG"):
+     }
+ 
+ 
++def render_json(summary, top):
++    data = {
++        "entries": sum(summary["levels"].values()),
++        "span": None,
++        "levels": {level: summary["levels"][level] for level in LEVELS},
++        "top_services": [
++            {"service": service, "count": count}
++            for service, count in summary["services"].most_common(top)
++        ],
++        "malformed": summary["malformed"],
++    }
++    if summary["first"] is not None:
++        data["span"] = {
++            "first": f"{summary['first']:%Y-%m-%dT%H:%M:%SZ}",
++            "last": f"{summary['last']:%Y-%m-%dT%H:%M:%SZ}",
++        }
++    return json.dumps(data, indent=2)
++
++
+ def render_text(summary, top):
+     out = []
+     total = sum(summary["levels"].values())
+@@ -86,6 +106,7 @@ def main(argv=None):
+     ap.add_argument("logfile", nargs="?", help="log file (default: stdin)")
+     ap.add_argument("--min-level", default="DEBUG", choices=LEVELS)
+     ap.add_argument("--top", type=int, default=5, help="services to list")
++    ap.add_argument("--json", action="store_true", help="print the summary as a JSON object")
+     args = ap.parse_args(argv)
+ 
+     if args.logfile:
+@@ -93,7 +114,10 @@ def main(argv=None):
+             summary = summarise(f, args.min_level)
+     else:
+         summary = summarise(sys.stdin, args.min_level)
+-    print(render_text(summary, args.top))
++    if args.json:
++        print(render_json(summary, args.top))
++    else:
++        print(render_text(summary, args.top))
+     return 0
+ 
+ 
+diff --git a/tests/test_logsum.py b/tests/test_logsum.py
+index 423c1f1..7296e9b 100644
+--- a/tests/test_logsum.py
++++ b/tests/test_logsum.py
+@@ -1,3 +1,4 @@
++import json
+ import os
+ import subprocess
+ import sys
+@@ -45,3 +46,32 @@ class TextOutputTest(unittest.TestCase):
+ 
+ if __name__ == "__main__":
+     unittest.main()
++
++
++class JsonOutputTest(unittest.TestCase):
++    def test_full_json_summary(self):
++        out = run(SAMPLE, "--json")
++        data = json.loads(out)
++        self.assertEqual(data, {
++            "entries": 7,
++            "span": {"first": "2026-08-01T09:58:00Z", "last": "2026-08-01T10:07:30Z"},
++            "levels": {"DEBUG": 1, "INFO": 3, "WARN": 1, "ERROR": 2},
++            "top_services": [
++                {"service": "billing", "count": 4},
++                {"service": "auth", "count": 2},
++                {"service": "search", "count": 1},
++            ],
++            "malformed": 2,
++        })
++
++    def test_min_level_and_top(self):
++        data = json.loads(run(SAMPLE, "--json", "--min-level", "WARN", "--top", "1"))
++        self.assertEqual(data["entries"], 3)
++        self.assertEqual(data["levels"], {"DEBUG": 0, "INFO": 0, "WARN": 1, "ERROR": 2})
++        self.assertEqual(data["top_services"], [{"service": "billing", "count": 3}])
++
++    def test_span_null_with_no_entries(self):
++        data = json.loads(run("--json", stdin="# nothing here\n"))
++        self.assertEqual(data["span"], None)
++        self.assertEqual(data["entries"], 0)
++        self.assertEqual(data["top_services"], [])

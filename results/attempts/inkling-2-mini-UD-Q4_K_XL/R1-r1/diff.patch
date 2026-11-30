@@ -1,0 +1,43 @@
+diff --git a/crates/rocm-core/src/disk_space.rs b/crates/rocm-core/src/disk_space.rs
+index da5dc36..450e8f6 100644
+--- a/crates/rocm-core/src/disk_space.rs
++++ b/crates/rocm-core/src/disk_space.rs
+@@ -282,11 +282,16 @@ pub fn check_space_for_path(path: &Path, required: u64) -> SpaceCheck {
+ }
+ 
+ /// Human-readable byte size, e.g. `1.5 GiB`.
++///
++/// Promotes to the next unit only once the value AS PRINTED — rounded to one
++/// decimal — would reach 1024.0, so `1.0 MiB` is shown instead of
++/// `1024.0 KiB`. Values that still round to less than 1024 of the smaller
++/// unit stay put (`1_048_524` bytes is `1023.9 KiB`).
+ pub fn format_bytes(bytes: u64) -> String {
+     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+     let mut value = bytes as f64;
+     let mut unit = 0;
+-    while value >= 1024.0 && unit + 1 < UNITS.len() {
++    while unit + 1 < UNITS.len() && (value * 10.0).round() >= 10_240.0 {
+         value /= 1024.0;
+         unit += 1;
+     }
+@@ -423,6 +428,20 @@ mod tests {
+         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
+     }
+ 
++    #[test]
++    fn format_bytes_promotes_when_rounded_value_would_reach_1024() {
++        // 1023.9502 KiB prints as "1024.0 KiB" — promote to the next unit.
++        assert_eq!(format_bytes(1_048_525), "1.0 MiB");
++        // Below the promotion threshold, the smaller unit stays.
++        assert_eq!(format_bytes(1_048_524), "1023.9 KiB");
++        // Same rule at the MiB -> GiB boundary.
++        assert_eq!(format_bytes(1_073_689_395), "1023.9 MiB");
++        assert_eq!(format_bytes(1_073_689_396), "1.0 GiB");
++        // And at the GiB -> TiB boundary.
++        assert_eq!(format_bytes(1_099_457_940_684), "1023.9 GiB");
++        assert_eq!(format_bytes(1_099_457_940_685), "1.0 TiB");
++    }
++
+     #[test]
+     fn extracted_size_uses_conservative_multiplier() {
+         assert_eq!(estimated_extracted_size(1_000), 4_000);

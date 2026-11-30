@@ -1,0 +1,178 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..7eb9f0c 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11747,13 +11747,40 @@ fn select_runtime_manifest<'a>(
+         bail!("runtime selector must not be empty");
+     }
+ 
++    // An exact `runtime_key` match always wins. Keys are stored verbatim
++    // (`runtimes adopt --runtime-key` takes whatever case the user typed), so
++    // two records can differ only in letter case; first-hit-wins over a
++    // newest-first list would silently pick the wrong one.
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    // A case-insensitive key match is only unambiguous when exactly one
++    // record matches. The error on several must name the keys, so the user
++    // can re-run with the exact one instead of being silently served the
++    // newest.
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            let keys = key_matches
++                .iter()
++                .map(|manifest| manifest.runtime_key.as_str())
++                .collect::<Vec<_>>()
++                .join(", ");
++            bail!(
++                "runtime selector `{selector}` matches multiple installed runtimes whose keys differ only in letter case: {keys}"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33774,6 +33801,131 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    #[test]
++    fn select_runtime_manifest_exact_key_wins_over_case_twin() -> Result<()> {
++        // Two registry keys differ only in letter case (adopt stores
++        // --runtime-key verbatim). The adopted one is newest, and the list is
++        // sorted newest-first, so a case-insensitive first-hit would return it
++        // for the other key's exact selection.
++        let adopted = test_runtime_manifest_for_update(
++            "RELEASE-PIP-GFX120X-ALL-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let generated = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![adopted, generated];
++
++        let selected = select_runtime_manifest(&manifests, "release-pip-gfx120x-all-7-13-0")?;
++        assert_eq!(selected.runtime_key, "release-pip-gfx120x-all-7-13-0");
++
++        let selected =
++            select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL-7-13-0")?;
++        assert_eq!(selected.runtime_key, "RELEASE-PIP-GFX120X-ALL-7-13-0");
++        Ok(())
++    }
++
++    #[test]
++    fn select_runtime_manifest_case_insensitive_single_match() -> Result<()> {
++        let alpha = test_runtime_manifest_for_update(
++            "alpha-runtime-7-13-0",
++            "therock-release:alpha",
++            "alpha",
++            "7.13.0",
++        );
++        let beta = test_runtime_manifest_for_update(
++            "beta-runtime-7-13-0",
++            "therock-release:beta",
++            "beta",
++            "7.13.0",
++        );
++        let manifests = vec![alpha, beta];
++
++        let selected = select_runtime_manifest(&manifests, "ALPHA-RUNTIME-7-13-0")?;
++        assert_eq!(selected.runtime_key, "alpha-runtime-7-13-0");
++        Ok(())
++    }
++
++    #[test]
++    fn select_runtime_manifest_ambiguous_case_twins_error() -> Result<()> {
++        let adopted = test_runtime_manifest_for_update(
++            "RELEASE-PIP-GFX120X-ALL-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let generated = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![adopted, generated];
++
++        // Neither key matches exactly, but both match case-insensitively.
++        let error = select_runtime_manifest(&manifests, "Release-Pip-Gfx120x-All-7-13-0")
++            .unwrap_err()
++            .to_string();
++        assert!(error.contains("differ only in letter case"));
++        assert!(error.contains("RELEASE-PIP-GFX120X-ALL-7-13-0"));
++        assert!(error.contains("release-pip-gfx120x-all-7-13-0"));
++        Ok(())
++    }
++
++    #[test]
++    fn select_runtime_manifest_runtime_id_fallback_unchanged() -> Result<()> {
++        let alpha = test_runtime_manifest_for_update(
++            "alpha-runtime-7-13-0",
++            "therock-release:alpha",
++            "alpha",
++            "7.13.0",
++        );
++        let beta = test_runtime_manifest_for_update(
++            "beta-runtime-7-13-0",
++            "therock-release:beta",
++            "beta",
++            "7.13.0",
++        );
++        let manifests = vec![alpha, beta];
++
++        // No key match; a single runtime_id match still selects.
++        let selected = select_runtime_manifest(&manifests, "THEROCK-RELEASE:ALPHA")?;
++        assert_eq!(selected.runtime_key, "alpha-runtime-7-13-0");
++
++        // Multiple runtime_id matches stay ambiguous.
++        let shared_runtime_id = test_runtime_manifest_for_update(
++            "gamma-runtime-7-13-0",
++            "therock-release:shared",
++            "shared",
++            "7.13.0",
++        );
++        let shared_runtime_id_two = test_runtime_manifest_for_update(
++            "delta-runtime-7-13-0",
++            "therock-release:shared",
++            "shared",
++            "7.13.0",
++        );
++        let manifests = vec![shared_runtime_id, shared_runtime_id_two];
++        let error = select_runtime_manifest(&manifests, "therock-release:shared")
++            .unwrap_err()
++            .to_string();
++        assert!(error.contains("matches multiple installed runtimes"));
++        assert!(error.contains("gamma-runtime-7-13-0"));
++        assert!(error.contains("delta-runtime-7-13-0"));
++
++        // A selector matching nothing is still "not found".
++        let error = select_runtime_manifest(&manifests, "no-such-key")
++            .unwrap_err()
++            .to_string();
++        assert!(error.contains("installed runtime not found"));
++        Ok(())
++    }
++
+     #[test]
+     fn runtime_activation_rejects_unusable_manifest() -> Result<()> {
+         let (root, paths) = test_paths("runtime-unusable");

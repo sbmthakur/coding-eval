@@ -1,0 +1,63 @@
+diff --git a/logsum.py b/logsum.py
+index 5912ca3..8550daf 100644
+--- a/logsum.py
++++ b/logsum.py
+@@ -10,6 +10,7 @@ Blank lines and lines starting with '#' are ignored. Lines that don't parse
+ are counted as malformed and otherwise skipped.
+ """
+ import argparse
++import json
+ import sys
+ from collections import Counter
+ from datetime import datetime
+@@ -63,6 +64,30 @@ def summarise(lines, min_level="DEBUG"):
+     }
+ 
+ 
++def render_json(summary, top):
++    total = sum(summary["levels"].values())
++    levels = {level: summary["levels"].get(level, 0) for level in LEVELS}
++    if summary["first"] is not None:
++        span = {
++            "first": f"{summary['first']:%Y-%m-%dT%H:%M:%SZ}",
++            "last": f"{summary['last']:%Y-%m-%dT%H:%M:%SZ}",
++        }
++    else:
++        span = None
++    top_services = [
++        {"service": service, "count": count}
++        for service, count in summary["services"].most_common(top)
++    ]
++    obj = {
++        "entries": total,
++        "span": span,
++        "levels": levels,
++        "top_services": top_services,
++        "malformed": summary["malformed"],
++    }
++    return json.dumps(obj, indent=2)
++
++
+ def render_text(summary, top):
+     out = []
+     total = sum(summary["levels"].values())
+@@ -86,6 +111,7 @@ def main(argv=None):
+     ap.add_argument("logfile", nargs="?", help="log file (default: stdin)")
+     ap.add_argument("--min-level", default="DEBUG", choices=LEVELS)
+     ap.add_argument("--top", type=int, default=5, help="services to list")
++    ap.add_argument("--json", action="store_true", help="print the summary as JSON")
+     args = ap.parse_args(argv)
+ 
+     if args.logfile:
+@@ -93,7 +119,10 @@ def main(argv=None):
+             summary = summarise(f, args.min_level)
+     else:
+         summary = summarise(sys.stdin, args.min_level)
+-    print(render_text(summary, args.top))
++    if args.json:
++        print(render_json(summary, args.top))
++    else:
++        print(render_text(summary, args.top))
+     return 0
+ 
+ 

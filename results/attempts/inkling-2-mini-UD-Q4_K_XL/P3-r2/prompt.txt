@@ -1,0 +1,1 @@
+`tests/test_invoice.py::InvoiceTest::test_tax_rounds_half_up` is failing — finance says some invoices come out a cent short on tax. Find the root cause and fix it in `invoice.py` (don't change the test). The rules in the module docstring are the spec; amounts have to be right to the cent for any input, not just the one in the test.

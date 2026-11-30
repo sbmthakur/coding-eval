@@ -1,0 +1,122 @@
+diff --git a/src/cache.ts b/src/cache.ts
+index 2913ce8..8bc9454 100644
+--- a/src/cache.ts
++++ b/src/cache.ts
+@@ -3,8 +3,8 @@
+ export type PriceLoader = () => Promise<Record<string, number>>;
+ 
+ export class PriceCache {
+-  private prices: Map<string, number>;
+-  private loadedAt: number;
++  private prices: Map<string, number> | undefined;
++  private loadedAt = 0;
+   private readonly loader: PriceLoader;
+   private readonly maxAgeMs: number;
+   private readonly now: () => number;
+@@ -15,26 +15,34 @@ export class PriceCache {
+     this.now = now;
+   }
+ 
+-  private stale(): boolean {
+-    return this.prices === undefined || this.now() - this.loadedAt > this.maxAgeMs;
++  async refresh(): Promise<void> {
++    await this.load();
+   }
+ 
+-  async refresh(): Promise<void> {
+-    this.prices = new Map(Object.entries(await this.loader()));
++  private async load(): Promise<Map<string, number>> {
++    const prices = new Map(Object.entries(await this.loader()));
++    this.prices = prices;
+     this.loadedAt = this.now();
++    return prices;
++  }
++
++  private async freshPrices(): Promise<Map<string, number>> {
++    const cached = this.prices;
++    if (cached === undefined || this.now() - this.loadedAt > this.maxAgeMs) {
++      return await this.load();
++    }
++    return cached;
+   }
+ 
+   async price(sku: string): Promise<number> {
+-    if (this.stale()) await this.refresh();
+-    const cents = this.prices.get(sku);
++    const cents = (await this.freshPrices()).get(sku);
+     if (cents === undefined) throw new Error(`no price for ${sku}`);
+     return cents;
+   }
+ 
+   /** Price, or `fallback` for an unknown SKU. */
+   async priceOr(sku: string, fallback: number): Promise<number> {
+-    if (this.stale()) await this.refresh();
+-    return this.prices.has(sku) ? this.prices.get(sku) : fallback;
++    return (await this.freshPrices()).get(sku) ?? fallback;
+   }
+ }
+ 
+@@ -42,7 +50,7 @@ export function withDiscount(this: void, cents: number, pct: number): number {
+   return Math.round(cents * (1 - pct / 100));
+ }
+ 
+-export const formatters = {
++export const formatters: { currency: string; format(cents: number): string } = {
+   currency: "USD",
+   format(cents) {
+     return `${this.currency} ${(cents / 100).toFixed(2)}`;
+diff --git a/src/report.ts b/src/report.ts
+index 3aadc9d..2b6c77e 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -21,9 +21,9 @@ export interface ReportRow {
+   shipped: string;
+ }
+ 
+-export function parseOrderRow(row) {
++export function parseOrderRow(row: string): Order {
+   const [id, customerId, placed, shipped, ...lineParts] = row.split(",");
+-  const lines = lineParts.map((part) => {
++  const lines = lineParts.map((part: string) => {
+     const [sku, qty, unit] = part.split(":");
+     return { sku, qty: Number(qty), unitCents: Number(unit) };
+   });
+@@ -64,11 +64,12 @@ export function buildReport(orders: Order[], customers: Customer[]): ReportRow[]
+   }));
+ }
+ 
+-export function totalsByTier(orders: Order[], customers: Customer[]) {
+-  const totals = {};
++export function totalsByTier(orders: Order[], customers: Customer[]): Record<string, number> {
++  const totals: Record<string, number> = {};
+   for (const order of orders) {
+-    const tier = customers.find((c) => c.id === order.customerId).tier;
+-    totals[tier] = (totals[tier] || 0) + orderTotal(order);
++    const customer = customers.find((c) => c.id === order.customerId);
++    if (!customer) throw new Error(`unknown customer: ${order.customerId}`);
++    totals[customer.tier] = (totals[customer.tier] || 0) + orderTotal(order);
+   }
+   return totals;
+ }
+@@ -82,7 +83,7 @@ export function safeParse(rows: string[]): { orders: Order[]; errors: string[] }
+       if (Number.isNaN(order.placedAt.getTime())) throw new Error(`bad date in ${order.id}`);
+       orders.push(order);
+     } catch (e) {
+-      errors.push(e.message);
++      errors.push(e instanceof Error ? e.message : String(e));
+     }
+   }
+   return { orders, errors };
+diff --git a/tsconfig.json b/tsconfig.json
+index dfdd817..19c306e 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -7,7 +7,7 @@
+     "verbatimModuleSyntax": true,
+     "erasableSyntaxOnly": true,
+     "noEmit": true,
+-    "strict": false,
++    "strict": true,
+     "types": ["node"]
+   },
+   "include": ["src", "test"]

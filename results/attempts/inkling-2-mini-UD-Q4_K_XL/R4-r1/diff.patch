@@ -1,0 +1,60 @@
+diff --git a/crates/rocm-core/src/diagnose.rs b/crates/rocm-core/src/diagnose.rs
+index 20e8021..034dfc4 100644
+--- a/crates/rocm-core/src/diagnose.rs
++++ b/crates/rocm-core/src/diagnose.rs
+@@ -459,9 +459,10 @@ fn check_1_arch_not_in_wheel(e: &Examination, symptom: &str) -> Diagnosis {
+     let fix = Fix {
+         summary: "Reinstall the framework from a wheel index that includes this GPU's gfx target. Use HSA_OVERRIDE_GFX_VERSION ONLY as a temporary workaround when no native wheel exists.".to_owned(),
+         commands: vec![
+-            "# Recommended: PyTorch ROCm nightly that ships the gfx115x kernels.".to_owned(),
++            "# Recommended: PyTorch ROCm release that ships the gfx115x kernels.".to_owned(),
+             "pip uninstall -y torch torchvision torchaudio".to_owned(),
+-            "pip install --pre torch torchvision torchaudio \\\n  --index-url https://download.pytorch.org/whl/nightly/rocm6.4".to_owned(),
++            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14".to_owned(),
++            "# ROCm 10 has only nightly wheels: pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0".to_owned(),
+             "# llama.cpp: rebuild with AMDGPU_TARGETS set to this GPU's gfx.".to_owned(),
+             "# cmake -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=<gfx_target>".to_owned(),
+         ],
+@@ -947,8 +948,9 @@ fn check_8_wheel_rocm_mismatch(e: &Examination, symptom: &str) -> Diagnosis {
+             commands: vec![
+                 "pip uninstall -y torch torchvision torchaudio".to_owned(),
+                 "# Pick the index that matches your system ROCm major. Examples:".to_owned(),
+-                "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.4".to_owned(),
+-                "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3".to_owned(),
++                "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14".to_owned(),
++                "# ROCm 10 has only nightly wheels:".to_owned(),
++                "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0".to_owned(),
+                 "# Then re-check:".to_owned(),
+                 "python -c \"import torch; print(torch.__version__, torch.version.hip)\"".to_owned(),
+             ],
+diff --git a/crates/rocm-core/src/fix.rs b/crates/rocm-core/src/fix.rs
+index 2d6cea6..788bafe 100644
+--- a/crates/rocm-core/src/fix.rs
++++ b/crates/rocm-core/src/fix.rs
+@@ -90,10 +90,11 @@ const RECIPES: &[FixRecipe] = &[
+         rationale: "Your GPU's gfx target is not in the framework wheel's compiled kernel list. Re-install the framework from an index that includes this gfx, OR rebuild llama.cpp with AMDGPU_TARGETS=<gfx>.",
+         auto_applicable: false,
+         commands: &[
+-            "# PyTorch (Linux): switch to the ROCm nightly that ships the gfx115x kernels.",
++            "# PyTorch (Linux): switch to the ROCm index that ships the gfx115x kernels.",
+             "pip uninstall -y torch torchvision torchaudio",
+-            "pip install --pre torch torchvision torchaudio \\",
+-            "  --index-url https://download.pytorch.org/whl/nightly/rocm6.4",
++            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14",
++            "# ROCm 10 has only nightly wheels:",
++            "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0",
+             "# PyTorch (Windows): use TheRock's per-gfx wheels (https://github.com/ROCm/TheRock).",
+             "# llama.cpp:",
+             "# cmake -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=<your_gfx_target>",
+@@ -231,8 +232,9 @@ const RECIPES: &[FixRecipe] = &[
+         commands: &[
+             "pip uninstall -y torch torchvision torchaudio",
+             "# Linux: pick the index that matches your system ROCm major:",
+-            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.4",
+-            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3",
++            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14",
++            "# ROCm 10 has only nightly wheels:",
++            "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0",
+             "# Windows: use TheRock's wheels matching your HIP SDK major:",
+             "#   https://github.com/ROCm/TheRock",
+         ],

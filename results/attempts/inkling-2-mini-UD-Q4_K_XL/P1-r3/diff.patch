@@ -1,0 +1,75 @@
+diff --git a/tests/test_ttlcache.py b/tests/test_ttlcache.py
+index ce90e88..8c9788d 100644
+--- a/tests/test_ttlcache.py
++++ b/tests/test_ttlcache.py
+@@ -50,3 +50,28 @@ class TTLCacheTest(unittest.TestCase):
+ 
+ if __name__ == "__main__":
+     unittest.main()
++
++
++class TTLCacheExpiryTest(unittest.TestCase):
++    def setUp(self):
++        self.clock = FakeClock()
++
++    def test_expired_entries_do_not_take_capacity(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(5)
++        c.set("c", 3)
++        self.clock.advance(6)  # a, b now expired; c still has 4s to live
++        c.set("d", 4)
++        c.set("e", 5)
++        self.assertIn("c", c)
++        self.assertEqual(c.evictions, 0)
++
++    def test_len_counts_only_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(10)
++        c.set("c", 3)
++        self.assertEqual(len(c), 1)
+diff --git a/ttlcache.py b/ttlcache.py
+index a1d6f25..64aaee2 100644
+--- a/ttlcache.py
++++ b/ttlcache.py
+@@ -26,6 +26,11 @@ class TTLCache:
+     def _expired(self, expires_at):
+         return self._clock() >= expires_at
+ 
++    def _purge_expired(self):
++        expired = [k for k, (exp, _) in self._data.items() if self._expired(exp)]
++        for k in expired:
++            del self._data[k]
++
+     def get(self, key, default=None):
+         entry = self._data.get(key, _MISSING)
+         if entry is _MISSING:
+@@ -40,17 +45,21 @@ class TTLCache:
+     def set(self, key, value):
+         if key in self._data:
+             del self._data[key]
+-        elif len(self._data) >= self.capacity:
+-            self._data.popitem(last=False)
+-            self.evictions += 1
++        else:
++            self._purge_expired()
++            if len(self._data) >= self.capacity:
++                self._data.popitem(last=False)
++                self.evictions += 1
+         self._data[key] = (self._clock() + self.ttl, value)
+ 
+     def __contains__(self, key):
+         return self.get(key, _MISSING) is not _MISSING
+ 
+     def __len__(self):
++        self._purge_expired()
+         return len(self._data)
+ 
+     def keys(self):
+         """Live keys, least recently used first."""
+-        return [k for k, (exp, _) in self._data.items() if not self._expired(exp)]
++        self._purge_expired()
++        return list(self._data.keys())
