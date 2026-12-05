@@ -1,6 +1,6 @@
 # Inkling 2 Mini (UD-Q4_K_XL) on the coding suite
 
-**35/36 solved (97%), the best result on this suite by a wide margin.** Every task solved at least 2/3 reps, every language hit 100% except TypeScript (11/12, one T4 failure). The single failure was T4 r2 — the async debounce task — which the model overclaimed as done.
+**35/36 solved (97%), the best result on this suite by a wide margin at the time.** (Qwen4-35B-A3B later tied it at 35/36; see `report_qwen4-35b-a3b-UD-Q4_K_XL.md`.) Every task solved at least 2/3 reps, every language hit 100% except TypeScript (11/12, one T4 failure). The single failure was T4 r2 — the async debounce task — which the model overclaimed as done.
 
 ## Setup
 
@@ -50,6 +50,7 @@ The model edited existing test files in 11 of 36 attempts, which is high. The su
 | Model | Quant | Reps | Solved | Per hour | Overclaims | How it was run |
 |---|---|---|---|---|---|---|
 | **Inkling 2 Mini** | UD-Q4_K_XL | **3** | **35/36 (97%)** | **8.81** | 1 | automated, opencode v2.4.2, llama.cpp b12823, temp 1.0 |
+| Qwen4-35B-A3B | UD-Q4_K_XL | 3 | 35/36 (97%) | 6.64 | 0 | automated, opencode v2.4.3, llama.cpp b12973, temp 1.0 |
 | Qwen3.8-27B | UD-Q4_K_M | 1 | 11/12 (92%) | 4.60 | 0 | automated, opencode v1, llama.cpp b9733, temp 0.6 |
 | flint | UD-Q4_K_XL | 1 | 8/12 (67%) | 8.71 | 2 | automated, opencode v2, llama.cpp b11869, temp 1.0 |
 | Qwen3-Coder-Next | UD-IQ3_XXS | 1 | 6/12 (50%) | — | — | manual, one session for all tasks |

@@ -1,0 +1,137 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..4c0fef0 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11738,6 +11738,17 @@ fn runtime_keys_text(manifests: &[&therock::InstalledRuntimeManifest]) -> String
+         .join(", ")
+ }
+ 
++/// Resolve a user-supplied runtime selector to exactly one installed manifest.
++///
++/// Precedence: an exact, case-sensitive `runtime_key` match always wins. A
++/// case-insensitive `runtime_key` match is only honoured when exactly one
++/// record matches, because `runtimes adopt --runtime-key` stores keys
++/// verbatim and the registry can therefore hold two keys that differ only in
++/// letter case; silently taking the first of those would resolve the selector
++/// to a runtime the user never named (this is how `storage remove-old-installs`
++/// could de-register a different runtime than the one it showed). Only when no
++/// key matches at all does the selector fall back to a case-insensitive
++/// `runtime_id` match.
+ fn select_runtime_manifest<'a>(
+     manifests: &'a [therock::InstalledRuntimeManifest],
+     selector: &str,
+@@ -11749,11 +11760,26 @@ fn select_runtime_manifest<'a>(
+ 
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            let keys = runtime_keys_text(&key_matches);
++            bail!(
++                "runtime selector `{selector}` matches multiple installed runtimes whose keys differ only in letter case; activate one by exact runtime_key: {keys}"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33774,6 +33800,86 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    /// `runtimes adopt --runtime-key` stores keys verbatim, so the registry can
++    /// hold two keys that differ only in letter case. The registry list is
++    /// newest-first, so a case-insensitive first-hit match would resolve the
++    /// selector to the adopted twin instead of the key the caller actually
++    /// named — exactly how `storage remove-old-installs` could de-register a
++    /// runtime other than the one it showed.
++    #[test]
++    fn select_runtime_manifest_prefers_exact_key_over_case_twin() -> Result<()> {
++        let adopted = test_runtime_manifest_for_update(
++            "Release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let generated = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        // Newest first, like the registry list.
++        let manifests = vec![adopted, generated];
++
++        let selected = select_runtime_manifest(&manifests, "release-pip-gfx120x-all")?;
++        assert_eq!(selected.runtime_key, "release-pip-gfx120x-all");
++
++        let selected = select_runtime_manifest(&manifests, "Release-pip-gfx120x-all")?;
++        assert_eq!(selected.runtime_key, "Release-pip-gfx120x-all");
++        Ok(())
++    }
++
++    /// A selector that matches several keys only when case is ignored has no
++    /// exact meaning; guessing would silently pick one of the twins. The error
++    /// must say the keys differ only in letter case and list them.
++    #[test]
++    fn select_runtime_manifest_rejects_case_twin_ambiguity() -> Result<()> {
++        let adopted = test_runtime_manifest_for_update(
++            "Release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let generated = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![adopted, generated];
++
++        let error = select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL")
++            .unwrap_err()
++            .to_string();
++        assert!(
++            error.contains("differ only in letter case"),
++            "the error must explain the ambiguity: {error}"
++        );
++        assert!(error.contains("release-pip-gfx120x-all"), "{error}");
++        assert!(error.contains("Release-pip-gfx120x-all"), "{error}");
++        Ok(())
++    }
++
++    /// A case-insensitive key match is still honoured when exactly one key
++    /// matches; the ambiguity guard must not turn previously valid selectors
++    /// into errors.
++    #[test]
++    fn select_runtime_manifest_accepts_single_case_insensitive_key_match() -> Result<()> {
++        let manifest = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![manifest];
++
++        let selected = select_runtime_manifest(&manifests, "Release-Pip-Gfx120x-All")?;
++        assert_eq!(selected.runtime_key, "release-pip-gfx120x-all");
++        Ok(())
++    }
++
+     #[test]
+     fn runtime_activation_rejects_unusable_manifest() -> Result<()> {
+         let (root, paths) = test_paths("runtime-unusable");

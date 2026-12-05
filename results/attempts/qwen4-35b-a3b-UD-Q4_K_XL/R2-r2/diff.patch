@@ -1,0 +1,172 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..80ba5e2 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11738,6 +11738,21 @@ fn runtime_keys_text(manifests: &[&therock::InstalledRuntimeManifest]) -> String
+         .join(", ")
+ }
+ 
++/// Resolve a user-supplied runtime selector to one installed manifest.
++///
++/// Resolution order:
++/// 1. an exact `runtime_key` match, which always wins;
++/// 2. a case-insensitive `runtime_key` match, used only when exactly one
++///    record matches;
++/// 3. the `runtime_id` fallback, unchanged.
++///
++/// `runtime_key` is stored verbatim (`runtimes adopt --runtime-key` keeps what
++/// the user typed; generated keys are lowercase), so two registry keys can
++/// differ only in letter case. Resolving such a selector case-insensitively
++/// and taking the first hit from the newest-first registry list would
++/// silently pick the newest twin — de-registering or activating a different
++/// runtime than the one named — so a selector that matches several keys
++/// ignoring case is refused with both keys listed.
+ fn select_runtime_manifest<'a>(
+     manifests: &'a [therock::InstalledRuntimeManifest],
+     selector: &str,
+@@ -11749,11 +11764,26 @@ fn select_runtime_manifest<'a>(
+ 
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            let keys = runtime_keys_text(&key_matches);
++            bail!(
++                "runtime selector `{selector}` matches runtime keys that differ only in letter case: {keys}; pass the exact runtime_key of the runtime you mean"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33774,6 +33804,117 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    #[test]
++    fn runtime_selection_prefers_exact_runtime_key_over_case_twin() -> Result<()> {
++        // The registry list is newest-first, so the case-twin comes first. A
++        // case-insensitive first hit would resolve the exact selector
++        // `adopted-x` to the newer `Adopted-X` — the bug this guards against.
++        let newer_twin = test_runtime_manifest_for_update(
++            "Adopted-X",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let exact = test_runtime_manifest_for_update(
++            "adopted-x",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![newer_twin, exact];
++
++        let selected = select_runtime_manifest(&manifests, "adopted-x")?;
++        assert_eq!(selected.runtime_key, "adopted-x");
++
++        Ok(())
++    }
++
++    #[test]
++    fn runtime_selection_rejects_selector_matching_case_only_twins() -> Result<()> {
++        let newer_twin = test_runtime_manifest_for_update(
++            "Adopted-X",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.14.0",
++        );
++        let exact = test_runtime_manifest_for_update(
++            "adopted-x",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![newer_twin, exact];
++
++        // Matches both keys ignoring case but neither exactly: refuse instead
++        // of silently picking the newest twin.
++        let error = select_runtime_manifest(&manifests, "Adopted-x")
++            .unwrap_err()
++            .to_string();
++        assert!(error.contains("differ only in letter case"), "{error}");
++        assert!(error.contains("adopted-x"), "{error}");
++        assert!(error.contains("Adopted-X"), "{error}");
++
++        Ok(())
++    }
++
++    #[test]
++    fn runtime_selection_accepts_single_case_insensitive_runtime_key_match() -> Result<()> {
++        let manifest = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        let manifests = vec![manifest];
++
++        // With no case twins present, a case-insensitive key match still works.
++        let selected = select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL-7-13-0")?;
++        assert_eq!(selected.runtime_key, "release-pip-gfx120x-all-7-13-0");
++
++        Ok(())
++    }
++
++    #[test]
++    fn runtime_uninstall_with_case_only_twin_keys_removes_exact_key_only() -> Result<()> {
++        let (root, paths) = test_paths("runtime-uninstall-case-twin");
++        let older = write_test_pip_runtime(
++            &paths,
++            "adopted-x",
++            "therock-release:gfx120X-all",
++            "7.13.0",
++            10,
++        )?;
++        let newer = write_test_pip_runtime(
++            &paths,
++            "Adopted-X",
++            "therock-release:gfx120X-all",
++            "7.14.0",
++            20,
++        )?;
++        let mut config = RocmCliConfig::default();
++
++        // The ambiguous selector must be refused, not resolved to the newest twin.
++        let error = uninstall_runtime(&paths, &mut config, "Adopted-x")
++            .unwrap_err()
++            .to_string();
++        assert!(error.contains("differ only in letter case"), "{error}");
++        assert!(error.contains("adopted-x"), "{error}");
++        assert!(error.contains("Adopted-X"), "{error}");
++        assert!(runtime_manifest_path(&paths, &older.runtime_key).exists());
++        assert!(runtime_manifest_path(&paths, &newer.runtime_key).exists());
++
++        // The exact key uninstalls its own runtime and leaves the twin alone.
++        let removed = uninstall_runtime(&paths, &mut config, "adopted-x")?;
++        assert_eq!(removed.runtime_key, "adopted-x");
++        assert!(!runtime_manifest_path(&paths, &older.runtime_key).exists());
++        assert!(!older.install_root.exists());
++        assert!(runtime_manifest_path(&paths, &newer.runtime_key).exists());
++        assert!(newer.install_root.exists());
++
++        let _ = fs::remove_dir_all(root);
++        Ok(())
++    }
++
+     #[test]
+     fn runtime_activation_rejects_unusable_manifest() -> Result<()> {
+         let (root, paths) = test_paths("runtime-unusable");

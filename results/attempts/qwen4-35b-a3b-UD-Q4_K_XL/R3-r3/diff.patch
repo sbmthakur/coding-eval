@@ -1,0 +1,330 @@
+diff --git a/crates/rocm-dash-tui/src/ui/automations_manager.rs b/crates/rocm-dash-tui/src/ui/automations_manager.rs
+index e424c68..9ef80c0 100644
+--- a/crates/rocm-dash-tui/src/ui/automations_manager.rs
++++ b/crates/rocm-dash-tui/src/ui/automations_manager.rs
+@@ -28,7 +28,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+ use crate::ui::theme::Theme;
+@@ -174,7 +174,7 @@ fn stage_approval(
+     let request = ApprovalRequest::new(
+         format!("{} background check “{}”", action.verb(), watcher_id),
+         vec![
+-            format!("{} {}", exe_label(&cmd), args.join(" ")),
++            format!("{} {}", exe_label(&cmd), display_args(&args)),
+             String::new(),
+             "This changes which background checks run on this machine.".to_string(),
+         ],
+diff --git a/crates/rocm-dash-tui/src/ui/command_screen.rs b/crates/rocm-dash-tui/src/ui/command_screen.rs
+index 6b7af39..62290f1 100644
+--- a/crates/rocm-dash-tui/src/ui/command_screen.rs
++++ b/crates/rocm-dash-tui/src/ui/command_screen.rs
+@@ -23,7 +23,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+ use crate::ui::theme::Theme;
+@@ -131,7 +131,7 @@ fn request_run(c: &mut CommandScreenState) -> Vec<SideEffect> {
+     }
+     let cmd = resolve_exe();
+     let mut body = vec![
+-        format!("{} {}", exe_label(&cmd), args.join(" ")),
++        format!("{} {}", exe_label(&cmd), display_args(&args)),
+         String::new(),
+         "This runs the command above through ROCm CLI.".to_string(),
+     ];
+diff --git a/crates/rocm-dash-tui/src/ui/config_manager.rs b/crates/rocm-dash-tui/src/ui/config_manager.rs
+index a82fe29..fec384a 100644
+--- a/crates/rocm-dash-tui/src/ui/config_manager.rs
++++ b/crates/rocm-dash-tui/src/ui/config_manager.rs
+@@ -28,7 +28,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+ use crate::ui::theme::Theme;
+@@ -162,7 +162,7 @@ fn activate_selected(c: &mut ConfigManagerState, jobs: &mut State) -> Vec<SideEf
+             let request = ApprovalRequest::new(
+                 format!("{} {}", action.label().to_lowercase(), provider),
+                 vec![
+-                    format!("{} {}", exe_label(&cmd), args.join(" ")),
++                    format!("{} {}", exe_label(&cmd), display_args(&args)),
+                     String::new(),
+                     "This changes which assistant providers are enabled. No API key \
+                      is entered or stored — keys are read from the environment only."
+diff --git a/crates/rocm-dash-tui/src/ui/engine_manager.rs b/crates/rocm-dash-tui/src/ui/engine_manager.rs
+index 201e908..c69affa 100644
+--- a/crates/rocm-dash-tui/src/ui/engine_manager.rs
++++ b/crates/rocm-dash-tui/src/ui/engine_manager.rs
+@@ -26,7 +26,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+ use crate::ui::theme::Theme;
+@@ -176,7 +176,7 @@ fn request_op(em: &mut EngineManagerState, action: EngineAction) {
+     let request = ApprovalRequest::new(
+         format!("{} engine “{}”", action.verb(), name),
+         vec![
+-            format!("{} {}", exe_label(&cmd), args.join(" ")),
++            format!("{} {}", exe_label(&cmd), display_args(&args)),
+             String::new(),
+             explain.to_string(),
+         ],
+diff --git a/crates/rocm-dash-tui/src/ui/exec.rs b/crates/rocm-dash-tui/src/ui/exec.rs
+index 9426062..de7aee7 100644
+--- a/crates/rocm-dash-tui/src/ui/exec.rs
++++ b/crates/rocm-dash-tui/src/ui/exec.rs
+@@ -22,6 +22,42 @@ pub fn exe_label(cmd: &str) -> &str {
+     cmd.rsplit(['/', '\\']).next().unwrap_or(cmd)
+ }
+ 
++/// Quote a single argument for display purposes only.
++///
++/// Returns the value unchanged unless it is empty or contains whitespace, `"`,
++/// or any of `[ ] ( ) & ; |`, in which case it is wrapped in double quotes with
++/// inner `"` escaped as `\"`. The spawned process receives the args as a
++/// `Vec<String>`; this only shapes how they appear in previews and titles.
++pub fn quote_display_arg(value: &str) -> String {
++    let needs_quotes = value.is_empty()
++        || value.chars().any(|c| {
++            c.is_whitespace() || c == '"' || matches!(c, '[' | ']' | '(' | ')' | '&' | ';' | '|')
++        });
++    if needs_quotes {
++        let mut out = String::with_capacity(value.len() + 2);
++        out.push('"');
++        for c in value.chars() {
++            if c == '"' {
++                out.push('\\');
++            }
++            out.push(c);
++        }
++        out.push('"');
++        out
++    } else {
++        value.to_string()
++    }
++}
++
++/// Join command-line arguments for display, quoting each as needed so an
++/// argument containing spaces does not look like several arguments.
++pub fn display_args(args: &[String]) -> String {
++    args.iter()
++        .map(|a| quote_display_arg(a))
++        .collect::<Vec<_>>()
++        .join(" ")
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -37,4 +73,35 @@ mod tests {
+     fn resolve_exe_is_never_empty() {
+         assert!(!resolve_exe().is_empty());
+     }
++
++    #[test]
++    fn quote_display_arg_leaves_simple_args_unchanged() {
++        assert_eq!(quote_display_arg("--prefix"), "--prefix");
++        assert_eq!(quote_display_arg("/mnt/data"), "/mnt/data");
++        assert_eq!(quote_display_arg("a=b"), "a=b");
++        assert_eq!(quote_display_arg("file.txt"), "file.txt");
++    }
++
++    #[test]
++    fn quote_display_arg_quotes_special_args() {
++        assert_eq!(quote_display_arg(""), r#""""#);
++        assert_eq!(quote_display_arg("/mnt/my folder"), r#""/mnt/my folder""#);
++        assert_eq!(quote_display_arg("a\tb"), "\"a\tb\"");
++        assert_eq!(quote_display_arg(r#"say "hi""#), r#""say \"hi\"""#);
++        assert_eq!(quote_display_arg("a|b"), "\"a|b\"");
++        assert_eq!(quote_display_arg("a;b"), "\"a;b\"");
++        assert_eq!(quote_display_arg("a&b"), "\"a&b\"");
++        assert_eq!(quote_display_arg("(x)"), "\"(x)\"");
++        assert_eq!(quote_display_arg("[x]"), "\"[x]\"");
++    }
++
++    #[test]
++    fn display_args_joins_and_quotes() {
++        let args: Vec<String> = ["--prefix", "/mnt/my folder", "--plain"]
++            .iter()
++            .map(|s| s.to_string())
++            .collect();
++        assert_eq!(display_args(&args), r#"--prefix "/mnt/my folder" --plain"#);
++        assert_eq!(display_args(&[]), "");
++    }
+ }
+diff --git a/crates/rocm-dash-tui/src/ui/install_manager.rs b/crates/rocm-dash-tui/src/ui/install_manager.rs
+index 570922d..8ad5bb1 100644
+--- a/crates/rocm-dash-tui/src/ui/install_manager.rs
++++ b/crates/rocm-dash-tui/src/ui/install_manager.rs
+@@ -22,7 +22,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::folder_browser::{FolderBrowser, FolderOutcome, draw_folder_browser};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+@@ -282,7 +282,7 @@ fn request_launch(i: &mut InstallManagerState, jobs: &mut State) -> Vec<SideEffe
+     let request = ApprovalRequest::new(
+         "install ROCm SDK".to_string(),
+         vec![
+-            format!("{} {}", exe_label(&cmd), args.join(" ")),
++            format!("{} {}", exe_label(&cmd), display_args(&args)),
+             String::new(),
+             "This downloads and installs TheRock ROCm wheels on this machine.".to_string(),
+         ],
+diff --git a/crates/rocm-dash-tui/src/ui/job_console.rs b/crates/rocm-dash-tui/src/ui/job_console.rs
+index f80a831..092dc4a 100644
+--- a/crates/rocm-dash-tui/src/ui/job_console.rs
++++ b/crates/rocm-dash-tui/src/ui/job_console.rs
+@@ -19,6 +19,7 @@ use ratatui::widgets::Paragraph;
+ use rocm_dash_core::state::{JobState, JobStatus, SideEffect, State, StateEvent};
+ 
+ use crate::app::{ScrollTarget, ScrollbarHandle};
++use crate::ui::exec::display_args;
+ use crate::ui::modal::{centered_rect, draw_popup_frame};
+ use crate::ui::theme::{Theme, readable_text_on};
+ 
+@@ -93,7 +94,7 @@ pub fn draw_job_console(
+     theme: &Theme,
+ ) -> Vec<ScrollbarHandle> {
+     let popup = centered_rect(90, 84, 140, 40, area);
+-    let title = format!("{} {}", job.cmd, job.args.join(" "));
++    let title = format!("{} {}", job.cmd, display_args(&job.args));
+     let inner = draw_popup_frame(f, popup, title.trim(), theme);
+     if inner.height == 0 {
+         return Vec::new();
+diff --git a/crates/rocm-dash-tui/src/ui/onboarding.rs b/crates/rocm-dash-tui/src/ui/onboarding.rs
+index 6a39b20..cc32ad6 100644
+--- a/crates/rocm-dash-tui/src/ui/onboarding.rs
++++ b/crates/rocm-dash-tui/src/ui/onboarding.rs
+@@ -40,7 +40,7 @@ use rocm_dash_core::state::{JobStatus, SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::folder_browser::{FolderBrowser, FolderOutcome, draw_folder_browser};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+@@ -484,7 +484,7 @@ fn stage_approval(o: &mut OnboardingState, choice: OnboardingChoice, args: Vec<S
+     let request = ApprovalRequest::new(
+         choice.title().to_string(),
+         vec![
+-            format!("{} {}", exe_label(&cmd), args.join(" ")),
++            format!("{} {}", exe_label(&cmd), display_args(&args)),
+             String::new(),
+             choice.explanation().to_string(),
+         ],
+diff --git a/crates/rocm-dash-tui/src/ui/runtime_manager.rs b/crates/rocm-dash-tui/src/ui/runtime_manager.rs
+index fa8ef54..caec4c7 100644
+--- a/crates/rocm-dash-tui/src/ui/runtime_manager.rs
++++ b/crates/rocm-dash-tui/src/ui/runtime_manager.rs
+@@ -32,7 +32,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::folder_browser::{FolderBrowser, FolderOutcome, draw_folder_browser};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::modal::{centered_rect, draw_popup_frame};
+@@ -294,7 +294,7 @@ fn stage_approval(r: &mut RuntimeManagerState, action: RuntimeAction, args: Vec<
+     let request = ApprovalRequest::new(
+         action.title().to_string(),
+         vec![
+-            format!("{} {}", exe_label(&cmd), args.join(" ")),
++            format!("{} {}", exe_label(&cmd), display_args(&args)),
+             String::new(),
+             action.explanation().to_string(),
+         ],
+diff --git a/crates/rocm-dash-tui/src/ui/serve_wizard.rs b/crates/rocm-dash-tui/src/ui/serve_wizard.rs
+index 2a15c87..daff4b3 100644
+--- a/crates/rocm-dash-tui/src/ui/serve_wizard.rs
++++ b/crates/rocm-dash-tui/src/ui/serve_wizard.rs
+@@ -29,7 +29,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::folder_browser::{FolderBrowser, FolderOutcome, draw_folder_browser};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::model_picker::{ModelPicker, ModelRecipeSummary, PickerOutcome, draw_model_picker};
+@@ -346,7 +346,7 @@ fn request_launch(w: &mut ServeWizardState) {
+     match w.build_args() {
+         Ok(args) => {
+             let cmd = resolve_exe();
+-            let cmdline = format!("{} {}", exe_label(&cmd), args.join(" "));
++            let cmdline = format!("{} {}", exe_label(&cmd), display_args(&args));
+             let request = ApprovalRequest::new(
+                 format!("serve “{}”", w.model.trim()),
+                 vec![
+diff --git a/crates/rocm-dash-tui/src/ui/tabs/instances.rs b/crates/rocm-dash-tui/src/ui/tabs/instances.rs
+index b58a212..f9416c3 100644
+--- a/crates/rocm-dash-tui/src/ui/tabs/instances.rs
++++ b/crates/rocm-dash-tui/src/ui/tabs/instances.rs
+@@ -15,6 +15,7 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, Wrap};
+ use rocm_dash_core::metrics::{Instance, InstanceStatus, ObservationFreshness};
+ 
+ use crate::app::{AppState, ConnState, KeyAction, ScrollTarget};
++use crate::ui::exec::display_args;
+ use crate::ui::format;
+ use crate::ui::modal::{centered_rect, draw_popup_frame, grey_overlay};
+ use crate::ui::panel::{self, BoxRole};
+@@ -491,13 +492,8 @@ fn draw_card(f: &mut Frame, area: Rect, inst: &Instance, theme: &Theme, selected
+     }
+ 
+     // 5. args
+-    let args_joined = inst
+-        .launch_args
+-        .iter()
+-        .take(4)
+-        .cloned()
+-        .collect::<Vec<_>>()
+-        .join(" ");
++    let args_preview: Vec<String> = inst.launch_args.iter().take(4).cloned().collect();
++    let args_joined = display_args(&args_preview);
+     let args_display = if args_joined.is_empty() {
+         "(none)".to_string()
+     } else {
+diff --git a/crates/rocm-dash-tui/src/ui/update_manager.rs b/crates/rocm-dash-tui/src/ui/update_manager.rs
+index 1fb0a45..4061fb1 100644
+--- a/crates/rocm-dash-tui/src/ui/update_manager.rs
++++ b/crates/rocm-dash-tui/src/ui/update_manager.rs
+@@ -21,7 +21,7 @@ use rocm_dash_core::state::{SideEffect, State, StateEvent};
+ use crate::ui::approval::{
+     ApprovalChoice, ApprovalRequest, ApprovalVerdict, approval_key, draw_approval,
+ };
+-use crate::ui::exec::{exe_label, resolve_exe};
++use crate::ui::exec::{display_args, exe_label, resolve_exe};
+ use crate::ui::job_console::{ConsoleOutcome, on_console_key};
+ use crate::ui::panel::{self, BoxRole};
+ use crate::ui::theme::Theme;
+@@ -168,7 +168,7 @@ fn activate_selected(u: &mut UpdateManagerState, jobs: &mut State) -> Vec<SideEf
+         let request = ApprovalRequest::new(
+             action.label().to_string(),
+             vec![
+-                format!("{} {}", exe_label(&cmd), action.args().join(" ")),
++                format!("{} {}", exe_label(&cmd), display_args(&action.args())),
+                 String::new(),
+                 "This installs a ROCm package update on this machine.".to_string(),
+             ],

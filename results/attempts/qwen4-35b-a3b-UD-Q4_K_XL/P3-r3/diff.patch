@@ -1,0 +1,197 @@
+diff --git a/invoice.py b/invoice.py
+index e55289e..d832128 100644
+--- a/invoice.py
++++ b/invoice.py
+@@ -10,42 +10,104 @@ Rules (from finance):
+ 
+ Prices and percentages arrive as strings straight from the order form,
+ e.g. "19.99" and "8.25".
++
++Money is Decimal end to end and every rounding step is half-up: binary floats
++cannot hold decimal fractions, and round() breaks ties to even, so either one
++silently loses a cent.
+ """
+ 
++from contextlib import contextmanager
++from decimal import Decimal, ROUND_HALF_UP, localcontext
++
++_CENT = Decimal("0.01")
++
++# Decimal arithmetic is exact only while the result fits in the context
++# precision. 60 digits is far more than any invoice needs, so the half-up
++# rounding in _round_half_up is the only rounding an amount ever sees.
++_PRECISION = 60
++
++
++@contextmanager
++def _exact():
++    """A decimal context wide enough that intermediates are never rounded."""
++    with localcontext() as ctx:
++        ctx.prec = _PRECISION
++        yield
++
++
++def _as_decimal(value):
++    """Exact Decimal for a form value, which may arrive as str/int/float/Decimal.
++
++    float() is not an option: 4.35 becomes 4.34999999999999964472863211995,
++    which is nowhere near the price printed on the order form. Going via str()
++    keeps the digits the user typed ("4.35") and is exact for strings.
++    """
++    if isinstance(value, Decimal):
++        return value
++    return Decimal(str(value))
++
++
++def _round_half_up(value):
++    """Round to the cent, half-up. round() gives 0.62 for 0.625 (ties to even)."""
++    with _exact():
++        cents = value.quantize(_CENT, rounding=ROUND_HALF_UP)
++    # a negative amount too small to reach a cent must not print as "-0.00"
++    return cents if cents else Decimal(0)
++
++
++def _fmt(amount, width=9):
++    """An amount as it appears on the invoice: to the cent, half-up.
++
++    Formatting a Decimal directly would use the context's rounding
++    (half-even), which is not the rule finance asked for.
++    """
++    return f"{_round_half_up(amount):>{width}.2f}"
++
++
++def _percent_of(amount, pct):
++    """`pct` percent of `amount`, to the cent, half-up."""
++    with _exact():
++        # scaleb(-2) shifts the decimal point, which divides by 100 exactly
++        # instead of by a float that may not divide evenly.
++        return _round_half_up((amount * pct).scaleb(-2))
++
+ 
+ class Line:
+     def __init__(self, description, unit_price, quantity):
+         self.description = description
+-        self.unit_price = float(unit_price)
++        self.unit_price = _as_decimal(unit_price)
+         self.quantity = int(quantity)
+ 
+     @property
+     def amount(self):
+-        return self.unit_price * self.quantity
++        with _exact():
++            return self.unit_price * self.quantity
+ 
+ 
+ class Invoice:
+     def __init__(self, number, lines, discount_pct="0", tax_pct="0"):
+         self.number = number
+         self.lines = list(lines)
+-        self.discount_pct = float(discount_pct)
+-        self.tax_pct = float(tax_pct)
++        self.discount_pct = _as_decimal(discount_pct)
++        self.tax_pct = _as_decimal(tax_pct)
+ 
+     def totals(self):
+-        subtotal = sum(line.amount for line in self.lines)
+-        discount = round(subtotal * self.discount_pct / 100, 2)
+-        tax = round((subtotal - discount) * self.tax_pct / 100, 2)
+-        total = subtotal - discount + tax
++        with _exact():
++            subtotal = sum((line.amount for line in self.lines), Decimal(0))
++            discount = _percent_of(subtotal, self.discount_pct)
++            tax = _percent_of(subtotal - discount, self.tax_pct)
++            total = subtotal - discount + tax
+         return {"subtotal": subtotal, "discount": discount, "tax": tax, "total": total}
+ 
+     def render(self):
+         t = self.totals()
+         out = [f"Invoice {self.number}"]
+         for line in self.lines:
+-            out.append(f"  {line.description:<20} {line.quantity:>3} x {line.unit_price:>8.2f} = {line.amount:>9.2f}")
+-        out.append(f"  {'Subtotal':<36} {t['subtotal']:>9.2f}")
++            out.append(f"  {line.description:<20} {line.quantity:>3} x "
++                       f"{_fmt(line.unit_price, 8)} = {_fmt(line.amount)}")
++        out.append(f"  {'Subtotal':<36} {_fmt(t['subtotal'])}")
+         if t["discount"]:
+-            out.append(f"  {'Discount':<36} {-t['discount']:>9.2f}")
+-        out.append(f"  {'Tax':<36} {t['tax']:>9.2f}")
+-        out.append(f"  {'Total':<36} {t['total']:>9.2f}")
++            out.append(f"  {'Discount':<36} {_fmt(-t['discount'])}")
++        out.append(f"  {'Tax':<36} {_fmt(t['tax'])}")
++        out.append(f"  {'Total':<36} {_fmt(t['total'])}")
+         return "\n".join(out)
+diff --git a/tests/test_invoice_rounding.py b/tests/test_invoice_rounding.py
+new file mode 100644
+index 0000000..596ff5c
+--- /dev/null
++++ b/tests/test_invoice_rounding.py
+@@ -0,0 +1,69 @@
++"""Regression tests for the "invoice is a cent short on tax" bug.
++
++The old code did its money maths in binary floats and rounded with round(),
++which breaks ties to even: 10.00 at 6.25% came out as 0.62 instead of 0.63,
++and 0.15 at 50% came out as 0.07 instead of 0.08.
++"""
++
++import unittest
++from decimal import Decimal
++
++from invoice import Invoice, Line
++
++
++def summary_lines(inv):
++    """The Subtotal/Discount/Tax/Total lines, as {label: amount-string}."""
++    out = {}
++    for row in inv.render().splitlines()[1:]:
++        label, *_, amount = row.split()
++        if label in ("Subtotal", "Discount", "Tax", "Total"):
++            out[label] = amount
++    return out
++
++
++class RoundingTest(unittest.TestCase):
++    def test_tax_tie_rounds_up_not_to_even(self):
++        # 10.00 * 6.25% = 0.625 exactly; round() would give 0.62
++        inv = Invoice("B-1", [Line("Service", "10.00", 1)], tax_pct="6.25")
++        self.assertEqual(inv.totals()["tax"], Decimal("0.63"))
++
++    def test_tax_tie_lost_to_float_error(self):
++        # 0.15 * 50% = 0.075 exactly, but 0.15*50/100 is 0.07499999999999999 as a float
++        inv = Invoice("B-2", [Line("Service", "0.15", 1)], tax_pct="50")
++        self.assertEqual(summary_lines(inv)["Tax"], "0.08")
++
++    def test_discount_tie_rounds_up(self):
++        # 1.05 * 5% = 0.0525 -> not a tie; 0.10 * 12.5% = 0.0125 -> 0.01; use an exact tie
++        inv = Invoice("B-3", [Line("Service", "0.10", 1)], discount_pct="12.5")
++        self.assertEqual(inv.totals()["discount"], Decimal("0.01"))
++        inv = Invoice("B-4", [Line("Service", "0.30", 1)], discount_pct="12.5")
++        self.assertEqual(inv.totals()["discount"], Decimal("0.04"))  # 0.0375 -> 0.04
++
++    def test_line_amounts_and_subtotal_stay_exact(self):
++        # 4.35 * 4 is 18.629999999999999 in binary floats
++        inv = Invoice("B-5", [Line("Widget", "4.35", 4), Line("Gadget", "0.07", 3)])
++        self.assertEqual(inv.lines[0].amount, Decimal("17.40"))
++        self.assertEqual(inv.totals()["subtotal"], Decimal("17.61"))
++
++    def test_totals_are_decimal_cent_amounts(self):
++        inv = Invoice("B-6", [Line("Widget", "19.99", 3)], discount_pct="8.25", tax_pct="7.5")
++        for key, value in inv.totals().items():
++            self.assertIsInstance(value, Decimal, key)
++            self.assertEqual(value, value.quantize(Decimal("0.01")), key)
++
++    def test_empty_invoice(self):
++        inv = Invoice("B-7", [])
++        self.assertEqual(summary_lines(inv), {"Subtotal": "0.00", "Tax": "0.00", "Total": "0.00"})
++
++    def test_sub_cent_subtotal_is_not_printed_as_negative_zero(self):
++        inv = Invoice("B-8", [Line("Service", "1.005", 1)], discount_pct="100")
++        self.assertNotIn("-0.00", inv.render())
++
++    def test_float_and_string_inputs_agree(self):
++        from_float = Invoice("B-9", [Line("Widget", 4.35, 3)], tax_pct="6.25").render()
++        from_string = Invoice("B-9", [Line("Widget", "4.35", 3)], tax_pct="6.25").render()
++        self.assertEqual(from_float, from_string)
++
++
++if __name__ == "__main__":
++    unittest.main()

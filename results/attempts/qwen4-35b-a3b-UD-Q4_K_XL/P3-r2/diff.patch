@@ -1,0 +1,53 @@
+diff --git a/invoice.py b/invoice.py
+index e55289e..a23286d 100644
+--- a/invoice.py
++++ b/invoice.py
+@@ -12,11 +12,28 @@ Prices and percentages arrive as strings straight from the order form,
+ e.g. "19.99" and "8.25".
+ """
+ 
++from decimal import Decimal, ROUND_HALF_UP
++
++_CENT = Decimal("0.01")
++
++
++def _round_half_up(value):
++    """Round a Decimal to the nearest cent with halves going up (0.625 -> 0.63).
++
++    The built-in round() is not usable here: it rounds halves to even
++    (0.625 -> 0.62), and binary floats cannot represent most decimal cents
++    exactly at all (2.675 is really 2.67499...), so amounts drift a cent.
++    Decimal keeps the arithmetic exact and ROUND_HALF_UP implements the spec.
++    """
++    return value.quantize(_CENT, rounding=ROUND_HALF_UP)
++
+ 
+ class Line:
+     def __init__(self, description, unit_price, quantity):
+         self.description = description
+-        self.unit_price = float(unit_price)
++        # str() so numeric inputs (float/int) are converted via their shortest
++        # decimal representation instead of their binary approximation.
++        self.unit_price = Decimal(str(unit_price))
+         self.quantity = int(quantity)
+ 
+     @property
+@@ -28,13 +45,13 @@ class Invoice:
+     def __init__(self, number, lines, discount_pct="0", tax_pct="0"):
+         self.number = number
+         self.lines = list(lines)
+-        self.discount_pct = float(discount_pct)
+-        self.tax_pct = float(tax_pct)
++        self.discount_pct = Decimal(str(discount_pct))
++        self.tax_pct = Decimal(str(tax_pct))
+ 
+     def totals(self):
+-        subtotal = sum(line.amount for line in self.lines)
+-        discount = round(subtotal * self.discount_pct / 100, 2)
+-        tax = round((subtotal - discount) * self.tax_pct / 100, 2)
++        subtotal = sum((line.amount for line in self.lines), Decimal("0"))
++        discount = _round_half_up(subtotal * self.discount_pct / 100)
++        tax = _round_half_up((subtotal - discount) * self.tax_pct / 100)
+         total = subtotal - discount + tax
+         return {"subtotal": subtotal, "discount": discount, "tax": tax, "total": total}
+ 

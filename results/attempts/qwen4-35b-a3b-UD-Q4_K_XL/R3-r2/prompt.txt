@@ -1,0 +1,7 @@
+In rocm-dash-tui, approval-dialog previews and job-console titles build the command line with `args.join(" ")`. An argument containing a space, like `--prefix "/mnt/my folder"`, then looks like two arguments, so the approval dialog misrepresents what will run. This is display only; the spawned process already gets the args as a `Vec<String>`.
+
+Add two functions to `crates/rocm-dash-tui/src/ui/exec.rs`:
+- `pub fn quote_display_arg(value: &str) -> String` — wraps a value in double quotes if it is empty or contains whitespace, `"`, or any of `[ ] ( ) & ; |`, escaping inner `"` as `\"`. Otherwise it returns the value unchanged.
+- `pub fn display_args(args: &[String]) -> String` — joins the args with single spaces, quoting each one as above.
+
+Use `display_args` at every place in `crates/rocm-dash-tui/src/ui` that currently joins args with a bare space for display. Run tests with `cargo test -p rocm-dash-tui`.

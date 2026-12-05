@@ -1,0 +1,3 @@
+Users report that their last edit is sometimes lost by the editor's autosave (`src/autosave.ts`). It seems to happen when they keep typing while a save is still in progress. Separately, after a save fails once, autosave stops working until the page is reloaded.
+
+Requirements: the latest value passed to `schedule()` must always be saved eventually; saves must never run concurrently; `flush()` must resolve only once everything scheduled before it has been written (or failed — failures go to `onError`, never reject `flush()`); a failed save must not stop later saves. Tests run with `npm test`.

@@ -1,0 +1,14 @@
+Add a `--json` flag to `logsum.py` so other tools can consume the summary. With `--json`, print one JSON object and nothing else, shaped like this:
+
+{"entries": 7,
+ "span": {"first": "2026-08-01T09:58:00Z", "last": "2026-08-01T10:07:30Z"},
+ "levels": {"DEBUG": 1, "INFO": 3, "WARN": 1, "ERROR": 2},
+ "top_services": [{"service": "billing", "count": 4}, {"service": "auth", "count": 2}],
+ "malformed": 2}
+
+- `levels` always has all four levels, with 0 for ones that didn't occur.
+- `span` is null when there are no entries.
+- `top_services` is ordered like the text report and limited by `--top`.
+- `--min-level` and `--top` apply exactly as they do to the text output.
+
+Without `--json` the text output must stay exactly as it is.

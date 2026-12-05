@@ -1,0 +1,159 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..f4aa93e 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11738,6 +11738,16 @@ fn runtime_keys_text(manifests: &[&therock::InstalledRuntimeManifest]) -> String
+         .join(", ")
+ }
+ 
++/// Resolves a runtime selector to one installed manifest.
++///
++/// Resolution order:
++/// 1. an exact `runtime_key` match always wins;
++/// 2. otherwise a case-insensitive `runtime_key` match, but only when exactly
++///    one record matches — keys can differ only in letter case (`runtimes
++///    adopt --runtime-key` stores the value verbatim), so guessing the newest
++///    of several could de-register or activate a different runtime than the
++///    one the caller named;
++/// 3. otherwise the existing case-insensitive `runtime_id` fallback.
+ fn select_runtime_manifest<'a>(
+     manifests: &'a [therock::InstalledRuntimeManifest],
+     selector: &str,
+@@ -11749,11 +11759,26 @@ fn select_runtime_manifest<'a>(
+ 
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            let keys = runtime_keys_text(&key_matches);
++            bail!(
++                "runtime selector `{selector}` matches multiple installed runtimes whose keys differ only in letter case: {keys}; activate one by its exact runtime_key"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33336,6 +33361,109 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    /// `runtimes adopt --runtime-key` stores the key verbatim, so the registry
++    /// can hold two keys that differ only in letter case. A selector matching
++    /// both case-insensitively must not silently pick one of them — that is how
++    /// `storage remove-old-installs` used to de-register a different runtime
++    /// than the one its plan named, because the list is newest-first and the
++    /// adopted runtime is usually the newest record.
++    #[test]
++    fn select_runtime_manifest_refuses_keys_that_differ_only_in_letter_case() -> Result<()> {
++        let mut adopted = test_runtime_manifest_for_update(
++            "Release-Pip-Gfx120X-All",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        );
++        adopted.installed_at_unix_ms = 2;
++        let installed = test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.12.0",
++        );
++        // Newest first, the way `load_runtime_manifests` returns the registry.
++        let manifests = vec![adopted, installed];
++
++        // An exact key match always wins, whichever record it lands on.
++        assert_eq!(
++            select_runtime_manifest(&manifests, "release-pip-gfx120x-all")?.runtime_key,
++            "release-pip-gfx120x-all"
++        );
++        assert_eq!(
++            select_runtime_manifest(&manifests, "Release-Pip-Gfx120X-All")?.runtime_key,
++            "Release-Pip-Gfx120X-All"
++        );
++
++        // A selector that matches no key exactly but several case-insensitively
++        // is an error naming every matching key, not a guess at the newest.
++        let error = select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL")
++            .unwrap_err()
++            .to_string();
++        assert!(
++            error.contains("differ only in letter case"),
++            "the error must say the keys differ only in letter case: {error}"
++        );
++        assert!(
++            error.contains("Release-Pip-Gfx120X-All") && error.contains("release-pip-gfx120x-all"),
++            "the error must list every matching runtime_key: {error}"
++        );
++        Ok(())
++    }
++
++    /// A single case-insensitive key match still resolves, a single
++    /// `runtime_id` match still resolves through the fallback, and an
++    /// unknown selector still reports "not found".
++    #[test]
++    fn select_runtime_manifest_keeps_single_key_and_runtime_id_fallbacks() -> Result<()> {
++        let manifests = vec![test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.12.0",
++        )];
++        assert_eq!(
++            select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL")?.runtime_key,
++            "release-pip-gfx120x-all",
++            "one case-insensitive key match still resolves"
++        );
++        assert_eq!(
++            select_runtime_manifest(&manifests, "THEROCK-RELEASE:GFX120X-ALL")?.runtime_key,
++            "release-pip-gfx120x-all",
++            "the runtime_id fallback still resolves"
++        );
++        let not_found = select_runtime_manifest(&manifests, "no-such-runtime")
++            .unwrap_err()
++            .to_string();
++        assert!(
++            not_found.contains("installed runtime not found: no-such-runtime"),
++            "{not_found}"
++        );
++
++        // A case-insensitive key match still outranks the `runtime_id`
++        // fallback when exactly one key matches.
++        let mixed = vec![
++            test_runtime_manifest_for_update(
++                "other-runtime",
++                "RELEASE-PIP-GFX120X-ALL",
++                "gfx120X-all",
++                "7.12.0",
++            ),
++            test_runtime_manifest_for_update(
++                "release-pip-gfx120x-all",
++                "unrelated-id",
++                "gfx120X-all",
++                "7.12.0",
++            ),
++        ];
++        assert_eq!(
++            select_runtime_manifest(&mixed, "RELEASE-PIP-GFX120X-ALL")?.runtime_key,
++            "release-pip-gfx120x-all",
++            "a single case-insensitive key match outranks the runtime_id fallback"
++        );
++        Ok(())
++    }
++
+     #[test]
+     fn sdk_install_finalization_activates_runtime_and_setup_root() -> Result<()> {
+         let (root, paths) = test_paths("sdk-install-finalization");
