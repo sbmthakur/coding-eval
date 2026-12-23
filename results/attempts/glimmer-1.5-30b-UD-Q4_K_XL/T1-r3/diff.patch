@@ -1,0 +1,26 @@
+diff --git a/src/ranges.ts b/src/ranges.ts
+index d6dbda0..ce01657 100644
+--- a/src/ranges.ts
++++ b/src/ranges.ts
+@@ -30,7 +30,11 @@ export function duration(r: Range): number {
+ }
+ 
+ export function overlaps(a: Range, b: Range): boolean {
+-  return a.start <= b.end && b.start <= a.end;
++  // Half-open ranges: strict inequalities make touching endpoints
++  // (a.end === b.start) non-overlapping, and the non-empty checks make
++  // a zero-length range (start === end) overlap nothing, even if it
++  // lies strictly inside the other range.
++  return a.start < a.end && b.start < b.end && a.start < b.end && b.start < a.end;
+ }
+ 
+ /** The part of `a` and `b` both cover, or null when they don't overlap. */
+@@ -52,6 +56,8 @@ export function freeSlots(window: Range, bookings: readonly Booking[]): Range[]
+   const gaps: Range[] = [];
+   let cursor = window.start;
+   for (const b of sorted) {
++    // A zero-length booking covers no time, so it cannot split a free gap.
++    if (b.end <= b.start) continue;
+     if (b.end <= cursor) continue;
+     if (b.start > cursor) gaps.push({ start: cursor, end: Math.min(b.start, window.end) });
+     cursor = Math.max(cursor, b.end);

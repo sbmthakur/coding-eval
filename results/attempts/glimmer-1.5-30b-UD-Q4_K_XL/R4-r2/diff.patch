@@ -1,0 +1,160 @@
+diff --git a/crates/rocm-core/src/diagnose.rs b/crates/rocm-core/src/diagnose.rs
+index 20e8021..5d454a7 100644
+--- a/crates/rocm-core/src/diagnose.rs
++++ b/crates/rocm-core/src/diagnose.rs
+@@ -459,11 +459,15 @@ fn check_1_arch_not_in_wheel(e: &Examination, symptom: &str) -> Diagnosis {
+     let fix = Fix {
+         summary: "Reinstall the framework from a wheel index that includes this GPU's gfx target. Use HSA_OVERRIDE_GFX_VERSION ONLY as a temporary workaround when no native wheel exists.".to_owned(),
+         commands: vec![
+-            "# Recommended: PyTorch ROCm nightly that ships the gfx115x kernels.".to_owned(),
++            "# PyTorch (Linux): switch to a ROCm 7+ index that ships the gfx115x kernels.".to_owned(),
+             "pip uninstall -y torch torchvision torchaudio".to_owned(),
+-            "pip install --pre torch torchvision torchaudio \\\n  --index-url https://download.pytorch.org/whl/nightly/rocm6.4".to_owned(),
++            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14".to_owned(),
++            "# On ROCm 10, which only has nightlies, use the nightly index instead:".to_owned(),
++            "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0".to_owned(),
++            "# PyTorch (Windows): use TheRock's per-gfx wheels (https://github.com/ROCm/TheRock).".to_owned(),
+             "# llama.cpp: rebuild with AMDGPU_TARGETS set to this GPU's gfx.".to_owned(),
+             "# cmake -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=<gfx_target>".to_owned(),
++            "# cmake --build build -j".to_owned(),
+         ],
+         fix_id: "fix-1-arch".to_owned(),
+         auto_applicable: false,
+@@ -946,11 +950,14 @@ fn check_8_wheel_rocm_mismatch(e: &Examination, symptom: &str) -> Diagnosis {
+             summary: "Reinstall the framework from the wheel index that matches the system ROCm major (or upgrade the system ROCm to match the wheel).".to_owned(),
+             commands: vec![
+                 "pip uninstall -y torch torchvision torchaudio".to_owned(),
+-                "# Pick the index that matches your system ROCm major. Examples:".to_owned(),
+-                "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.4".to_owned(),
+-                "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3".to_owned(),
++                "# Linux: pick the index that matches your system ROCm major. Examples:".to_owned(),
++                "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14".to_owned(),
++                "# On ROCm 10, which only has nightlies, use the nightly index instead:".to_owned(),
++                "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0".to_owned(),
+                 "# Then re-check:".to_owned(),
+                 "python -c \"import torch; print(torch.__version__, torch.version.hip)\"".to_owned(),
++                "# Windows: use TheRock's wheels matching your HIP SDK major:".to_owned(),
++                "#   https://github.com/ROCm/TheRock".to_owned(),
+             ],
+             fix_id: "fix-8-wheel-rocm".to_owned(),
+             auto_applicable: false,
+@@ -2820,6 +2827,79 @@ mod tests {
+         assert_eq!(top.score, 100);
+     }
+ 
++    #[test]
++    fn arch_and_wheel_rocm_fixes_offer_only_rocm_7_and_up_indexes() {
++        // The CLI installs ROCm 7.x (and supports the ROCm 10 layout), so a
++        // remedy pointing at a pre-7 index installs a HIP 6 torch that the
++        // same check flags again. Both fixes offer the rocm7.14 release and
++        // the --pre rocm10.0 nightly, and neither names an older index.
++        let mut e = linux_base();
++        e.framework = "pytorch".to_owned();
++        e.framework_arch_list = vec!["gfx1100".to_owned()];
++        e.gpus = vec![Gpu {
++            gfx_target: "gfx1151".to_owned(),
++            is_amd: true,
++            ..Gpu::default()
++        }];
++        let report = diagnose(&e, "HSA_STATUS_ERROR_INVALID_ISA");
++        let fix = report
++            .matched
++            .iter()
++            .find(|d| d.id == "fix-1-arch")
++            .and_then(|d| d.fix.as_ref())
++            .expect("fix-1-arch must carry a plan");
++        let commands: Vec<&str> = fix.commands.iter().map(String::as_str).collect();
++        assert!(
++            commands.iter().any(|c| {
++                c.contains("https://download.pytorch.org/whl/rocm7.14") && !c.contains("--pre")
++            }),
++            "fix-1-arch must offer the rocm7.14 release index:\n{commands:#?}"
++        );
++        assert!(
++            commands.iter().any(|c| {
++                c.contains("https://download.pytorch.org/whl/nightly/rocm10.0")
++                    && c.contains("--pre")
++            }),
++            "fix-1-arch must offer the --pre rocm10.0 nightly index:\n{commands:#?}"
++        );
++        assert!(
++            !commands
++                .iter()
++                .any(|c| c.contains("whl/rocm") && !c.contains("rocm7.14")),
++            "fix-1-arch must not name a release index older than ROCm 7:\n{commands:#?}"
++        );
++        crate::fix::assert_plan_matches_the_catalog_copy(&fix.fix_id, &commands);
++
++        let report = diagnose(&hip_major_differs_from_system_rocm("path"), "");
++        let fix = report
++            .matched
++            .iter()
++            .find(|d| d.id == "fix-8-wheel-rocm")
++            .and_then(|d| d.fix.as_ref())
++            .expect("fix-8-wheel-rocm must carry a plan");
++        let commands: Vec<&str> = fix.commands.iter().map(String::as_str).collect();
++        assert!(
++            commands.iter().any(|c| {
++                c.contains("https://download.pytorch.org/whl/rocm7.14") && !c.contains("--pre")
++            }),
++            "fix-8-wheel-rocm must offer the rocm7.14 release index:\n{commands:#?}"
++        );
++        assert!(
++            commands.iter().any(|c| {
++                c.contains("https://download.pytorch.org/whl/nightly/rocm10.0")
++                    && c.contains("--pre")
++            }),
++            "fix-8-wheel-rocm must offer the --pre rocm10.0 nightly index:\n{commands:#?}"
++        );
++        assert!(
++            !commands
++                .iter()
++                .any(|c| c.contains("whl/rocm") && !c.contains("rocm7.14")),
++            "fix-8-wheel-rocm must not name a release index older than ROCm 7:\n{commands:#?}"
++        );
++        crate::fix::assert_plan_matches_the_catalog_copy(&fix.fix_id, &commands);
++    }
++
+     /// The gate the rocm-doctor skill tells an agent to read, and the reason it
+     /// is not "is `matched` empty?".
+     ///
+diff --git a/crates/rocm-core/src/fix.rs b/crates/rocm-core/src/fix.rs
+index 2d6cea6..54ba0b3 100644
+--- a/crates/rocm-core/src/fix.rs
++++ b/crates/rocm-core/src/fix.rs
+@@ -90,13 +90,14 @@ const RECIPES: &[FixRecipe] = &[
+         rationale: "Your GPU's gfx target is not in the framework wheel's compiled kernel list. Re-install the framework from an index that includes this gfx, OR rebuild llama.cpp with AMDGPU_TARGETS=<gfx>.",
+         auto_applicable: false,
+         commands: &[
+-            "# PyTorch (Linux): switch to the ROCm nightly that ships the gfx115x kernels.",
++            "# PyTorch (Linux): switch to a ROCm 7+ index that ships the gfx115x kernels.",
+             "pip uninstall -y torch torchvision torchaudio",
+-            "pip install --pre torch torchvision torchaudio \\",
+-            "  --index-url https://download.pytorch.org/whl/nightly/rocm6.4",
++            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14",
++            "# On ROCm 10, which only has nightlies, use the nightly index instead:",
++            "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0",
+             "# PyTorch (Windows): use TheRock's per-gfx wheels (https://github.com/ROCm/TheRock).",
+-            "# llama.cpp:",
+-            "# cmake -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=<your_gfx_target>",
++            "# llama.cpp: rebuild with AMDGPU_TARGETS set to this GPU's gfx.",
++            "# cmake -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=<gfx_target>",
+             "# cmake --build build -j",
+         ],
+         needs_sudo: false,
+@@ -230,9 +231,12 @@ const RECIPES: &[FixRecipe] = &[
+         auto_applicable: false,
+         commands: &[
+             "pip uninstall -y torch torchvision torchaudio",
+-            "# Linux: pick the index that matches your system ROCm major:",
+-            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.4",
+-            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3",
++            "# Linux: pick the index that matches your system ROCm major. Examples:",
++            "pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.14",
++            "# On ROCm 10, which only has nightlies, use the nightly index instead:",
++            "pip install --pre torch torchvision torchaudio --index-url https://download.pytorch.org/whl/nightly/rocm10.0",
++            "# Then re-check:",
++            "python -c \"import torch; print(torch.__version__, torch.version.hip)\"",
+             "# Windows: use TheRock's wheels matching your HIP SDK major:",
+             "#   https://github.com/ROCm/TheRock",
+         ],

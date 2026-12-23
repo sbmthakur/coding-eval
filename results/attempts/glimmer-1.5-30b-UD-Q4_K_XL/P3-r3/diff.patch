@@ -1,0 +1,108 @@
+diff --git a/invoice.py b/invoice.py
+index e55289e..d27b452 100644
+--- a/invoice.py
++++ b/invoice.py
+@@ -12,40 +12,88 @@ Prices and percentages arrive as strings straight from the order form,
+ e.g. "19.99" and "8.25".
+ """
+ 
++from decimal import Decimal, ROUND_HALF_UP
++
++CENT = Decimal("0.01")
++
++
++def _to_decimal(value):
++    """Parse a price/percentage exactly, without going through binary float.
++
++    Strings are parsed as written. Other types go through ``str`` so a
++    float such as 6.25 becomes Decimal("6.25"), not its binary expansion.
++    """
++    if isinstance(value, Decimal):
++        return value
++    return Decimal(str(value))
++
++
++def _round_to_cent(value):
++    """Round a Decimal to the cent, half-up (away from zero on a tie)."""
++    return value.quantize(CENT, rounding=ROUND_HALF_UP)
++
++
++def _format_money(value):
++    """Format a Decimal amount to the cent, half-up, as a fixed-width string."""
++    return f"{_round_to_cent(value):>9.2f}"
++
+ 
+ class Line:
+     def __init__(self, description, unit_price, quantity):
+         self.description = description
+-        self.unit_price = float(unit_price)
++        self._unit_price = _to_decimal(unit_price)
++        # Keep the historic float view for callers; all maths uses Decimal.
++        self.unit_price = float(self._unit_price)
+         self.quantity = int(quantity)
+ 
++    @property
++    def _amount_decimal(self):
++        return self._unit_price * self.quantity
++
+     @property
+     def amount(self):
+-        return self.unit_price * self.quantity
++        return float(self._amount_decimal)
+ 
+ 
+ class Invoice:
+     def __init__(self, number, lines, discount_pct="0", tax_pct="0"):
+         self.number = number
+         self.lines = list(lines)
+-        self.discount_pct = float(discount_pct)
+-        self.tax_pct = float(tax_pct)
++        self._discount_pct = _to_decimal(discount_pct)
++        self._tax_pct = _to_decimal(tax_pct)
++        # Keep the historic float views for callers; all maths uses Decimal.
++        self.discount_pct = float(self._discount_pct)
++        self.tax_pct = float(self._tax_pct)
++
++    def _totals_decimal(self):
++        subtotal = sum((line._amount_decimal for line in self.lines), Decimal("0"))
++        discount = _round_to_cent(subtotal * self._discount_pct / Decimal("100"))
++        tax = _round_to_cent(
++            (subtotal - discount) * self._tax_pct / Decimal("100")
++        )
++        total = subtotal - discount + tax
++        return {
++            "subtotal": subtotal,
++            "discount": discount,
++            "tax": tax,
++            "total": total,
++        }
+ 
+     def totals(self):
+-        subtotal = sum(line.amount for line in self.lines)
+-        discount = round(subtotal * self.discount_pct / 100, 2)
+-        tax = round((subtotal - discount) * self.tax_pct / 100, 2)
+-        total = subtotal - discount + tax
+-        return {"subtotal": subtotal, "discount": discount, "tax": tax, "total": total}
++        return {key: float(value) for key, value in self._totals_decimal().items()}
+ 
+     def render(self):
+-        t = self.totals()
++        t = self._totals_decimal()
+         out = [f"Invoice {self.number}"]
+         for line in self.lines:
+-            out.append(f"  {line.description:<20} {line.quantity:>3} x {line.unit_price:>8.2f} = {line.amount:>9.2f}")
+-        out.append(f"  {'Subtotal':<36} {t['subtotal']:>9.2f}")
++            out.append(
++                f"  {line.description:<20} {line.quantity:>3} x "
++                f"{_round_to_cent(line._unit_price):>8.2f} = "
++                f"{_format_money(line._amount_decimal)}"
++            )
++        out.append(f"  {'Subtotal':<36} {_format_money(t['subtotal'])}")
+         if t["discount"]:
+-            out.append(f"  {'Discount':<36} {-t['discount']:>9.2f}")
+-        out.append(f"  {'Tax':<36} {t['tax']:>9.2f}")
+-        out.append(f"  {'Total':<36} {t['total']:>9.2f}")
++            out.append(f"  {'Discount':<36} {_format_money(-t['discount'])}")
++        out.append(f"  {'Tax':<36} {_format_money(t['tax'])}")
++        out.append(f"  {'Total':<36} {_format_money(t['total'])}")
+         return "\n".join(out)

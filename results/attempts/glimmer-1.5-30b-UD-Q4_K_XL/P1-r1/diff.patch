@@ -1,0 +1,34 @@
+diff --git a/ttlcache.py b/ttlcache.py
+index a1d6f25..5341fff 100644
+--- a/ttlcache.py
++++ b/ttlcache.py
+@@ -26,6 +26,13 @@ class TTLCache:
+     def _expired(self, expires_at):
+         return self._clock() >= expires_at
+ 
++    def _purge_expired(self):
++        """Remove all expired entries. Dropping them is not an eviction."""
++        now = self._clock()
++        expired = [k for k, (exp, _) in self._data.items() if now >= exp]
++        for key in expired:
++            del self._data[key]
++
+     def get(self, key, default=None):
+         entry = self._data.get(key, _MISSING)
+         if entry is _MISSING:
+@@ -38,6 +45,7 @@ class TTLCache:
+         return value
+ 
+     def set(self, key, value):
++        self._purge_expired()
+         if key in self._data:
+             del self._data[key]
+         elif len(self._data) >= self.capacity:
+@@ -49,6 +57,7 @@ class TTLCache:
+         return self.get(key, _MISSING) is not _MISSING
+ 
+     def __len__(self):
++        self._purge_expired()
+         return len(self._data)
+ 
+     def keys(self):

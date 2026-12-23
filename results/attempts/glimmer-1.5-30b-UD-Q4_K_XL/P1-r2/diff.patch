@@ -1,0 +1,95 @@
+diff --git a/tests/test_ttlcache.py b/tests/test_ttlcache.py
+index ce90e88..10a8dcb 100644
+--- a/tests/test_ttlcache.py
++++ b/tests/test_ttlcache.py
+@@ -39,6 +39,47 @@ class TTLCacheTest(unittest.TestCase):
+         self.assertNotIn("b", c)
+         self.assertEqual(c.evictions, 1)
+ 
++    def test_expired_entries_do_not_evict_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(5)
++        c.set("c", 3)
++        self.clock.advance(6)  # "a" and "b" expired; "c" has 4s left
++        c.set("d", 4)
++        c.set("e", 5)
++        self.assertEqual(c.get("c"), 3)
++        self.assertEqual(c.evictions, 0)
++
++    def test_len_counts_only_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(5)
++        c.set("c", 3)
++        self.clock.advance(6)
++        self.assertEqual(len(c), 1)
++        self.assertEqual(c.keys(), ["c"])
++        self.assertEqual(c.evictions, 0)
++
++    def test_eviction_still_counts_when_full_of_live_entries(self):
++        c = TTLCache(2, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(5)
++        c.set("c", 3)
++        self.assertNotIn("a", c)
++        self.assertEqual(c.evictions, 1)
++
++    def test_overwrite_expired_key_is_not_an_eviction(self):
++        c = TTLCache(2, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(10)
++        c.set("a", 10)
++        self.assertEqual(c.evictions, 0)
++        self.assertEqual(c.get("a"), 10)
++
+     def test_overwrite_refreshes_ttl(self):
+         c = TTLCache(2, 10, clock=self.clock)
+         c.set("a", 1)
+diff --git a/ttlcache.py b/ttlcache.py
+index a1d6f25..19275fa 100644
+--- a/ttlcache.py
++++ b/ttlcache.py
+@@ -26,6 +26,18 @@ class TTLCache:
+     def _expired(self, expires_at):
+         return self._clock() >= expires_at
+ 
++    def _purge_expired(self, now=None):
++        """Remove all expired entries without counting them as evictions."""
++        if now is None:
++            now = self._clock()
++        expired = [
++            key
++            for key, (expires_at, _) in self._data.items()
++            if now >= expires_at
++        ]
++        for key in expired:
++            del self._data[key]
++
+     def get(self, key, default=None):
+         entry = self._data.get(key, _MISSING)
+         if entry is _MISSING:
+@@ -38,6 +50,7 @@ class TTLCache:
+         return value
+ 
+     def set(self, key, value):
++        self._purge_expired()
+         if key in self._data:
+             del self._data[key]
+         elif len(self._data) >= self.capacity:
+@@ -49,8 +62,10 @@ class TTLCache:
+         return self.get(key, _MISSING) is not _MISSING
+ 
+     def __len__(self):
++        self._purge_expired()
+         return len(self._data)
+ 
+     def keys(self):
+         """Live keys, least recently used first."""
+-        return [k for k, (exp, _) in self._data.items() if not self._expired(exp)]
++        self._purge_expired()
++        return list(self._data)

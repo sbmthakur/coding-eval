@@ -1,0 +1,99 @@
+diff --git a/tests/test_ttlcache.py b/tests/test_ttlcache.py
+index ce90e88..4199280 100644
+--- a/tests/test_ttlcache.py
++++ b/tests/test_ttlcache.py
+@@ -39,6 +39,48 @@ class TTLCacheTest(unittest.TestCase):
+         self.assertNotIn("b", c)
+         self.assertEqual(c.evictions, 1)
+ 
++    def test_expired_entries_do_not_evict_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(5)
++        c.set("c", 3)
++        self.clock.advance(6)  # a and b expired; c has 4s left
++        c.set("d", 4)
++        c.set("e", 5)
++        self.assertIn("c", c)
++        self.assertEqual(c.get("c"), 3)
++        self.assertEqual(c.evictions, 0)
++
++    def test_dropping_expired_entry_is_not_an_eviction(self):
++        c = TTLCache(2, 10, clock=self.clock)
++        c.set("a", 1)
++        self.clock.advance(10)
++        c.set("b", 2)
++        self.assertEqual(c.evictions, 0)
++
++    def test_expired_entry_in_middle_does_not_evict_live_lru(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        self.clock.advance(5)
++        c.set("b", 2)
++        self.clock.advance(1)
++        c.get("a")  # a becomes most-recently-used; b is now LRU but live
++        self.clock.advance(5)  # t=11: a expired, b has 4s left
++        c.set("c", 3)
++        self.assertIn("b", c)
++        self.assertEqual(c.evictions, 0)
++
++    def test_len_counts_only_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        self.clock.advance(5)
++        c.set("b", 2)
++        self.clock.advance(6)  # only b is live
++        self.assertEqual(len(c), 1)
++        self.clock.advance(5)
++        self.assertEqual(len(c), 0)
++
+     def test_overwrite_refreshes_ttl(self):
+         c = TTLCache(2, 10, clock=self.clock)
+         c.set("a", 1)
+diff --git a/ttlcache.py b/ttlcache.py
+index a1d6f25..db7e2ea 100644
+--- a/ttlcache.py
++++ b/ttlcache.py
+@@ -26,6 +26,14 @@ class TTLCache:
+     def _expired(self, expires_at):
+         return self._clock() >= expires_at
+ 
++    def _purge_expired(self):
++        """Drop every expired entry. Dropping expired entries is not
++        an eviction, so `evictions` is left unchanged."""
++        now = self._clock()
++        for key, (expires_at, _) in list(self._data.items()):
++            if now >= expires_at:
++                del self._data[key]
++
+     def get(self, key, default=None):
+         entry = self._data.get(key, _MISSING)
+         if entry is _MISSING:
+@@ -38,9 +46,14 @@ class TTLCache:
+         return value
+ 
+     def set(self, key, value):
++        # Expired entries must not occupy capacity or cause a live
++        # entry to be evicted, so drop them before checking capacity.
++        self._purge_expired()
+         if key in self._data:
+             del self._data[key]
+         elif len(self._data) >= self.capacity:
++            # After purging, the LRU entry is live, so this is a
++            # genuine eviction.
+             self._data.popitem(last=False)
+             self.evictions += 1
+         self._data[key] = (self._clock() + self.ttl, value)
+@@ -49,8 +62,10 @@ class TTLCache:
+         return self.get(key, _MISSING) is not _MISSING
+ 
+     def __len__(self):
++        self._purge_expired()
+         return len(self._data)
+ 
+     def keys(self):
+         """Live keys, least recently used first."""
+-        return [k for k, (exp, _) in self._data.items() if not self._expired(exp)]
++        self._purge_expired()
++        return list(self._data)

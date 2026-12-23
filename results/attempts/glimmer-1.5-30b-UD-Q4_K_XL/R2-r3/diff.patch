@@ -1,0 +1,145 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..f4e8f16 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11747,13 +11747,31 @@ fn select_runtime_manifest<'a>(
+         bail!("runtime selector must not be empty");
+     }
+ 
++    // An exact key always wins: registry keys are stored verbatim, so two
++    // keys may differ only in letter case, and a case-insensitive first hit
++    // would resolve to whichever of them happens to come first.
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(*manifest),
++        [] => {}
++        _ => {
++            let keys = runtime_keys_text(&key_matches);
++            bail!(
++                "runtime selector `{selector}` matches multiple installed runtimes whose runtime_keys differ only in letter case: {keys}; use the exact runtime_key"
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33336,6 +33354,107 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    #[test]
++    fn select_runtime_manifest_exact_key_wins_over_case_twin() {
++        // Newest first, as `load_runtime_manifests` returns them: the adopted
++        // (uppercase) twin comes first, but an exact lowercase selector must
++        // still resolve to the lowercase record.
++        let manifests = [
++            test_runtime_manifest_for_update(
++                "MyRuntime",
++                "id-uppercase",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++            test_runtime_manifest_for_update(
++                "myruntime",
++                "id-lowercase",
++                "gfx120X-all",
++                "7.12.0",
++            ),
++        ];
++        assert_eq!(
++            select_runtime_manifest(&manifests, "myruntime")
++                .expect("exact lowercase key should resolve")
++                .runtime_id,
++            "id-lowercase"
++        );
++        assert_eq!(
++            select_runtime_manifest(&manifests, "MyRuntime")
++                .expect("exact uppercase key should resolve")
++                .runtime_id,
++            "id-uppercase"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_single_case_insensitive_key_match() {
++        let manifests = [test_runtime_manifest_for_update(
++            "myruntime",
++            "id-lowercase",
++            "gfx120X-all",
++            "7.12.0",
++        )];
++        assert_eq!(
++            select_runtime_manifest(&manifests, "MYRUNTIME")
++                .expect("single case-insensitive key match should resolve")
++                .runtime_id,
++            "id-lowercase"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_ambiguous_case_insensitive_key_match_errors() {
++        let manifests = [
++            test_runtime_manifest_for_update(
++                "MyRuntime",
++                "id-uppercase",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++            test_runtime_manifest_for_update(
++                "myruntime",
++                "id-lowercase",
++                "gfx120X-all",
++                "7.12.0",
++            ),
++        ];
++        let error = select_runtime_manifest(&manifests, "MYRUNTIME")
++            .expect_err("case twins should not resolve case-insensitively")
++            .to_string();
++        assert!(
++            error.contains("differ only in letter case"),
++            "error should explain the case ambiguity: {error}"
++        );
++        assert!(error.contains("MyRuntime"), "error should list both keys: {error}");
++        assert!(error.contains("myruntime"), "error should list both keys: {error}");
++    }
++
++    #[test]
++    fn select_runtime_manifest_runtime_id_fallback_unchanged() {
++        let manifests = [
++            test_runtime_manifest_for_update(
++                "release-pip-gfx120x-all",
++                "therock-release:gfx120X-all",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++            test_runtime_manifest_for_update(
++                "other-runtime",
++                "therock-release:gfx900-all",
++                "gfx900-all",
++                "7.13.0",
++            ),
++        ];
++        assert_eq!(
++            select_runtime_manifest(&manifests, "THEROCK-RELEASE:GFX120X-ALL")
++                .expect("runtime_id fallback should resolve case-insensitively")
++                .runtime_key,
++            "release-pip-gfx120x-all"
++        );
++        assert!(select_runtime_manifest(&manifests, "no-such-runtime").is_err());
++    }
++
+     #[test]
+     fn sdk_install_finalization_activates_runtime_and_setup_root() -> Result<()> {
+         let (root, paths) = test_paths("sdk-install-finalization");

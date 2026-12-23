@@ -1,0 +1,192 @@
+diff --git a/src/client.ts b/src/client.ts
+index b64607e..bf7b30d 100644
+--- a/src/client.ts
++++ b/src/client.ts
+@@ -29,6 +29,9 @@ export interface ClientOptions {
+   token?: string;
+   fetch?: FetchLike;
+   sleep?: (ms: number) => Promise<void>;
++  retries?: number;
++  baseDelayMs?: number;
++  maxDelayMs?: number;
+ }
+ 
+ const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+@@ -38,12 +41,27 @@ export class Client {
+   private readonly token: string | undefined;
+   private readonly fetchImpl: FetchLike;
+   private readonly sleep: (ms: number) => Promise<void>;
++  private readonly retries: number;
++  private readonly baseDelayMs: number;
++  private readonly maxDelayMs: number;
+ 
+   constructor(opts: ClientOptions) {
+     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+     this.token = opts.token;
+     this.fetchImpl = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
+     this.sleep = opts.sleep ?? realSleep;
++    this.retries =
++      typeof opts.retries === "number" && Number.isFinite(opts.retries)
++        ? Math.max(0, Math.floor(opts.retries))
++        : 0;
++    this.baseDelayMs =
++      typeof opts.baseDelayMs === "number" && Number.isFinite(opts.baseDelayMs)
++        ? Math.max(0, opts.baseDelayMs)
++        : 200;
++    this.maxDelayMs =
++      typeof opts.maxDelayMs === "number" && Number.isFinite(opts.maxDelayMs)
++        ? Math.max(0, opts.maxDelayMs)
++        : 5000;
+   }
+ 
+   private headers(): Record<string, string> {
+@@ -52,18 +70,52 @@ export class Client {
+     return h;
+   }
+ 
++  private backoffDelay(attempt: number): number {
++    return Math.min(this.baseDelayMs * 2 ** attempt, this.maxDelayMs);
++  }
++
++  private retryDelay(attempt: number, res: ResponseLike): number {
++    if (res.status === 429) {
++      const header = res.headers?.get("Retry-After");
++      if (header !== null && header !== undefined) {
++        const trimmed = header.trim();
++        if (/^\d+$/.test(trimmed)) {
++          return Math.min(Number(trimmed) * 1000, this.maxDelayMs);
++        }
++      }
++    }
++    return this.backoffDelay(attempt);
++  }
++
+   async request(method: string, path: string, body?: unknown): Promise<unknown> {
+     const url = `${this.baseUrl}/${path.replace(/^\/+/, "")}`;
++    // Build the init once so retries re-send exactly the same request,
++    // including a stringified POST body.
+     const init = {
+       method,
+       headers: body === undefined ? this.headers() : { ...this.headers(), "content-type": "application/json" },
+       body: body === undefined ? undefined : JSON.stringify(body),
+     };
+-    const res = await this.fetchImpl(url, init);
+-    if (res.status < 200 || res.status >= 300) {
+-      throw new HttpError(res.status, await res.text(), url);
++    for (let attempt = 0; ; attempt++) {
++      let res: ResponseLike;
++      try {
++        res = await this.fetchImpl(url, init);
++      } catch (err) {
++        if (attempt >= this.retries) {
++          throw err;
++        }
++        await this.sleep(this.backoffDelay(attempt));
++        continue;
++      }
++      if (res.status >= 200 && res.status < 300) {
++        return res.status === 204 ? null : res.json();
++      }
++      const retryable = res.status === 429 || (res.status >= 500 && res.status < 600);
++      if (!retryable || attempt >= this.retries) {
++        throw new HttpError(res.status, await res.text(), url);
++      }
++      await this.sleep(this.retryDelay(attempt, res));
+     }
+-    return res.status === 204 ? null : res.json();
+   }
+ 
+   getJson(path: string): Promise<unknown> {
+diff --git a/test/client.test.ts b/test/client.test.ts
+index 2a73e0c..09c9e65 100644
+--- a/test/client.test.ts
++++ b/test/client.test.ts
+@@ -32,3 +32,88 @@ test("non-2xx throws HttpError without retrying by default", async () => {
+   assert.equal(f.calls.length, 1);
+   assert.deepEqual(s.delays, []);
+ });
++
++test("retries 5xx with exponential backoff and succeeds", async () => {
++  const f = scriptedFetch([{ status: 503 }, { status: 500 }, { status: 200, body: { ok: true } }]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 3, baseDelayMs: 100 });
++  assert.deepEqual(await c.getJson("items"), { ok: true });
++  assert.equal(f.calls.length, 3);
++  assert.deepEqual(s.delays, [100, 200]);
++});
++
++test("backoff is capped by maxDelayMs", async () => {
++  const f = scriptedFetch([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 200, body: {} }]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 3, baseDelayMs: 1000, maxDelayMs: 1500 });
++  await c.getJson("items");
++  assert.deepEqual(s.delays, [1000, 1500, 1500]);
++});
++
++test("429 honours Retry-After in whole seconds, capped by maxDelayMs", async () => {
++  const f = scriptedFetch([
++    { status: 429, headers: { "Retry-After": "2" } },
++    { status: 429, headers: { "Retry-After": "99" } },
++    { status: 200, body: { ok: true } },
++  ]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 3, baseDelayMs: 100, maxDelayMs: 5000 });
++  assert.deepEqual(await c.getJson("items"), { ok: true });
++  assert.deepEqual(s.delays, [2000, 5000]);
++});
++
++test("429 without a valid Retry-After uses backoff", async () => {
++  const f = scriptedFetch([{ status: 429 }, { status: 429, headers: { "Retry-After": "soon" } }, { status: 200, body: {} }]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 2, baseDelayMs: 200 });
++  await c.getJson("items");
++  assert.deepEqual(s.delays, [200, 400]);
++});
++
++test("other 4xx are never retried", async () => {
++  const f = scriptedFetch([{ status: 404 }, { status: 200, body: {} }]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 3 });
++  await assert.rejects(c.getJson("items"), (e: unknown) => e instanceof HttpError && e.status === 404);
++  assert.equal(f.calls.length, 1);
++  assert.deepEqual(s.delays, []);
++});
++
++test("network errors are retried and the original error is rethrown when exhausted", async () => {
++  const boom = new Error("boom");
++  const f = scriptedFetch([boom, boom]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 1, baseDelayMs: 50 });
++  await assert.rejects(c.getJson("items"), (e: unknown) => e === boom);
++  assert.equal(f.calls.length, 2);
++  assert.deepEqual(s.delays, [50]);
++
++  const f2 = scriptedFetch([new Error("flaky"), { status: 200, body: { ok: true } }]);
++  const s2 = recordingSleep();
++  const c2 = new Client({ baseUrl: "https://api.test", fetch: f2.fetch, sleep: s2.sleep, retries: 1 });
++  assert.deepEqual(await c2.getJson("items"), { ok: true });
++  assert.deepEqual(s2.delays, [200]);
++});
++
++test("exhausted retries throw HttpError from the last attempt", async () => {
++  const f = scriptedFetch([{ status: 500, body: { first: true } }, { status: 503, body: { last: true } }]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 1 });
++  await assert.rejects(
++    c.getJson("items"),
++    (e: unknown) => e instanceof HttpError && e.status === 503 && e.body === JSON.stringify({ last: true }),
++  );
++  assert.equal(f.calls.length, 2);
++  assert.deepEqual(s.delays, [200]);
++});
++
++test("POST bodies are re-sent on retry", async () => {
++  const f = scriptedFetch([{ status: 503 }, { status: 201, body: { id: 1 } }]);
++  const s = recordingSleep();
++  const c = new Client({ baseUrl: "https://api.test", fetch: f.fetch, sleep: s.sleep, retries: 1 });
++  assert.deepEqual(await c.postJson("items", { name: "x" }), { id: 1 });
++  assert.equal(f.calls.length, 2);
++  assert.equal(f.calls[0].body, '{"name":"x"}');
++  assert.equal(f.calls[1].body, '{"name":"x"}');
++  assert.equal(f.calls[1].headers?.["content-type"], "application/json");
++});

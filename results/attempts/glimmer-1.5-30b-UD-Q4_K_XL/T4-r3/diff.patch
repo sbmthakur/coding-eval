@@ -1,0 +1,172 @@
+diff --git a/src/autosave.ts b/src/autosave.ts
+index 229f3d4..1e3b6ab 100644
+--- a/src/autosave.ts
++++ b/src/autosave.ts
+@@ -46,13 +46,30 @@ export class AutoSaver<T> {
+     const next = this.pending;
+     if (next === null) return;
+     this.pending = null;
+-    this.inFlight = this.save(next.value);
+     try {
++      this.inFlight = this.save(next.value);
+       await this.inFlight;
+       this.saves++;
+-      this.inFlight = null;
+     } catch (err) {
+-      this.onError(err);
++      // A failed save must not reject callers or block later saves:
++      // `inFlight` is cleared in `finally` and the error is reported
++      // via `onError` instead. Guard `onError` itself so a throwing
++      // handler cannot turn the failure into an unhandled rejection.
++      try {
++        this.onError(err);
++      } catch {
++        // Ignore errors thrown by the error handler.
++      }
++    } finally {
++      this.inFlight = null;
++      // A value scheduled while this save was in flight has already
++      // waited out its debounce pause if the timer has fired (or been
++      // cleared by `flush()`), in which case `timer` is null. Save it
++      // now instead of dropping it. If the timer is still pending, the
++      // timer callback will run it once the pause elapses.
++      if (this.pending !== null && this.timer === null) {
++        void this.run();
++      }
+     }
+   }
+ 
+@@ -62,6 +79,25 @@ export class AutoSaver<T> {
+       clearTimeout(this.timer);
+       this.timer = null;
+     }
+-    await this.run();
++    // Drain everything scheduled before this call. A timer that is
++    // (again) set means a value scheduled *after* `flush()` arrived
++    // while we were waiting; leave it for its own debounce timer
++    // instead of saving it early or waiting for it. Save errors are
++    // handled by `run()` (via `onError`), so `flush()` never rejects.
++    while (true) {
++      if (this.inFlight !== null) {
++        try {
++          await this.inFlight;
++        } catch {
++          // `run()` reports the failure via `onError`.
++        }
++        continue;
++      }
++      if (this.pending !== null && this.timer === null) {
++        await this.run();
++        continue;
++      }
++      break;
++    }
+   }
+ }
+diff --git a/test/autosave.test.ts b/test/autosave.test.ts
+index c995229..20b1ca7 100644
+--- a/test/autosave.test.ts
++++ b/test/autosave.test.ts
+@@ -25,6 +25,102 @@ test("nothing is saved before the pause", async () => {
+   assert.equal(a.busy, true);
+ });
+ 
++test("saves a value scheduled while a save is in flight", async () => {
++  const s = controlledSave<string>();
++  const a = new AutoSaver({ save: s.save, delayMs: 10 });
++  a.schedule("one");
++  await until(() => s.calls.length === 1);
++  a.schedule("two");
++  // Let the debounce timer fire while the first save is still running.
++  await tick(25);
++  assert.equal(s.calls.length, 1);
++  assert.equal(s.maxActive, 1);
++  s.calls[0].done.resolve();
++  await until(() => s.calls.length === 2);
++  assert.deepEqual(s.saved(), ["one", "two"]);
++  assert.equal(s.maxActive, 1);
++  s.calls[1].done.resolve();
++  await until(() => !a.busy);
++  assert.equal(a.saves, 2);
++});
++
++test("does not save early for a value scheduled while a save is in flight", async () => {
++  const s = controlledSave<string>();
++  const a = new AutoSaver({ save: s.save, delayMs: 30 });
++  a.schedule("one");
++  await until(() => s.calls.length === 1);
++  a.schedule("two");
++  s.calls[0].done.resolve();
++  await tick(10);
++  assert.equal(s.calls.length, 1);
++  await until(() => s.calls.length === 2);
++  assert.deepEqual(s.saved(), ["one", "two"]);
++  s.calls[1].done.resolve();
++  await until(() => !a.busy);
++});
++
++test("a failed save reports via onError and does not block later saves", async () => {
++  const s = controlledSave<string>();
++  const errors: unknown[] = [];
++  const a = new AutoSaver({
++    save: s.save,
++    delayMs: 10,
++    onError: (err) => errors.push(err),
++  });
++  a.schedule("bad");
++  await until(() => s.calls.length === 1);
++  const boom = new Error("boom");
++  s.calls[0].done.reject(boom);
++  await until(() => errors.length === 1 && !a.busy);
++  assert.equal(errors[0], boom);
++  assert.equal(a.saves, 0);
++
++  a.schedule("good");
++  await until(() => s.calls.length === 2);
++  s.calls[1].done.resolve();
++  await until(() => !a.busy);
++  assert.deepEqual(s.saved(), ["bad", "good"]);
++  assert.equal(a.saves, 1);
++});
++
++test("flush waits for an in-flight save and a pending value, and never rejects", async () => {
++  const s = controlledSave<string>();
++  const errors: unknown[] = [];
++  const a = new AutoSaver({
++    save: s.save,
++    delayMs: 10,
++    onError: (err) => errors.push(err),
++  });
++  a.schedule("one");
++  await until(() => s.calls.length === 1);
++  a.schedule("two");
++  const flushed = a.flush();
++  s.calls[0].done.reject(new Error("first failed"));
++  await until(() => s.calls.length === 2);
++  // Must not reject even though the first save failed.
++  s.calls[1].done.resolve();
++  await flushed;
++  assert.deepEqual(s.saved(), ["one", "two"]);
++  assert.equal(errors.length, 1);
++  assert.equal(a.busy, false);
++});
++
++test("flush does not wait for a value scheduled after it was called", async () => {
++  const s = controlledSave<string>();
++  const a = new AutoSaver({ save: s.save, delayMs: 30 });
++  a.schedule("one");
++  await until(() => s.calls.length === 1);
++  const flushed = a.flush();
++  a.schedule("two");
++  s.calls[0].done.resolve();
++  await flushed;
++  assert.equal(s.calls.length, 1);
++  await until(() => s.calls.length === 2);
++  assert.deepEqual(s.saved(), ["one", "two"]);
++  s.calls[1].done.resolve();
++  await until(() => !a.busy);
++});
++
+ test("flush saves immediately", async () => {
+   const s = controlledSave<string>();
+   const a = new AutoSaver({ save: s.save, delayMs: 10_000 });

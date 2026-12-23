@@ -1,0 +1,158 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..f1ff6a4 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11747,13 +11747,34 @@ fn select_runtime_manifest<'a>(
+         bail!("runtime selector must not be empty");
+     }
+ 
++    // An exact `runtime_key` match always wins, even when another record's
++    // key differs from it only in letter case.
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    // A case-insensitive key match is only unambiguous when exactly one
++    // record carries that key in some casing. Picking the first hit would
++    // silently resolve to whichever case twin happens to sort first
++    // (newest first), not necessarily the one the caller named.
++    let key_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        [] => {}
++        _ => {
++            bail!(
++                "runtime selector `{selector}` matches multiple runtime keys that differ only in letter case; select one by its exact runtime_key: {}",
++                runtime_keys_text(&key_matches)
++            );
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -33774,6 +33795,117 @@ ID_LIKE="suse opensuse"
+         Ok(())
+     }
+ 
++    #[test]
++    fn select_runtime_manifest_prefers_exact_key_over_newer_case_twin() {
++        // Newest-first order, as `load_runtime_manifests` returns: the
++        // adopted (mixed-case) record is newer than the generated
++        // (lowercase) one, so a first case-insensitive hit would pick it
++        // for a selector naming the lowercase key.
++        let manifests = vec![
++            test_runtime_manifest_for_update(
++                "Release-Pip-Gfx120X-All-7-13-0",
++                "therock-release:gfx120X-all",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++            test_runtime_manifest_for_update(
++                "release-pip-gfx120x-all-7-13-0",
++                "therock-release:gfx120X-all",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++        ];
++
++        assert_eq!(
++            select_runtime_manifest(&manifests, "release-pip-gfx120x-all-7-13-0")
++                .expect("exact lowercase key must resolve")
++                .runtime_key,
++            "release-pip-gfx120x-all-7-13-0"
++        );
++        assert_eq!(
++            select_runtime_manifest(&manifests, "Release-Pip-Gfx120X-All-7-13-0")
++                .expect("exact mixed-case key must resolve")
++                .runtime_key,
++            "Release-Pip-Gfx120X-All-7-13-0"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_uses_unique_case_insensitive_key() {
++        let manifests = vec![test_runtime_manifest_for_update(
++            "release-pip-gfx120x-all-7-13-0",
++            "therock-release:gfx120X-all",
++            "gfx120X-all",
++            "7.13.0",
++        )];
++
++        assert_eq!(
++            select_runtime_manifest(&manifests, "RELEASE-PIP-GFX120X-ALL-7-13-0")
++                .expect("unique case-insensitive key must resolve")
++                .runtime_key,
++            "release-pip-gfx120x-all-7-13-0"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_rejects_ambiguous_case_only_keys() {
++        let manifests = vec![
++            test_runtime_manifest_for_update(
++                "RELEASE-pip-gfx120x-all-7-13-0",
++                "therock-release:gfx120X-all",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++            test_runtime_manifest_for_update(
++                "release-pip-gfx120x-all-7-13-0",
++                "therock-release:gfx120X-all",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++        ];
++
++        let error = select_runtime_manifest(&manifests, "Release-Pip-Gfx120X-All-7-13-0")
++            .unwrap_err()
++            .to_string();
++        assert!(
++            error.contains("differ only in letter case"),
++            "ambiguous case-only keys must be called out: {error}"
++        );
++        assert!(
++            error.contains("RELEASE-pip-gfx120x-all-7-13-0"),
++            "error must list every matching key: {error}"
++        );
++        assert!(
++            error.contains("release-pip-gfx120x-all-7-13-0"),
++            "error must list every matching key: {error}"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_falls_back_to_unique_runtime_id() {
++        let manifests = vec![
++            test_runtime_manifest_for_update(
++                "release-pip-gfx120x-all-7-13-0",
++                "therock-release:gfx120X-all",
++                "gfx120X-all",
++                "7.13.0",
++            ),
++            test_runtime_manifest_for_update(
++                "release-pip-gfx110x-all-7-13-0",
++                "therock-release:gfx110X-all",
++                "gfx110X-all",
++                "7.13.0",
++            ),
++        ];
++
++        assert_eq!(
++            select_runtime_manifest(&manifests, "THEROCK-RELEASE:GFX120X-ALL")
++                .expect("unique runtime_id must resolve case-insensitively")
++                .runtime_key,
++            "release-pip-gfx120x-all-7-13-0"
++        );
++    }
++
+     #[test]
+     fn runtime_activation_rejects_unusable_manifest() -> Result<()> {
+         let (root, paths) = test_paths("runtime-unusable");

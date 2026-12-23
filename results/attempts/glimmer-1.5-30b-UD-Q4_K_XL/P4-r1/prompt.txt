@@ -1,0 +1,8 @@
+`inventory.py` has grown too big. Split it into a package `inventory/` with these submodules:
+
+- `models.py` — `InventoryError`, `UnknownSku`, `Item`, `Inventory`
+- `storage.py` — `load`, `save`, `import_csv`, `parse_money`
+- `reports.py` — `format_money`, `low_stock`, `valuation_by_location`, `render_table`, `stock_report`
+- `cli.py` — `build_parser`, `main`
+
+`inventory/__init__.py` should only re-export, so every existing `from inventory import X` keeps working, including `__version__` and `DEFAULT_DB`. `python -m inventory ...` must behave exactly as before. Remove `inventory.py`. This is a pure refactor: no behaviour changes.

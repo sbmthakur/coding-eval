@@ -1,0 +1,65 @@
+diff --git a/src/ranges.ts b/src/ranges.ts
+index d6dbda0..88c30c9 100644
+--- a/src/ranges.ts
++++ b/src/ranges.ts
+@@ -30,7 +30,11 @@ export function duration(r: Range): number {
+ }
+ 
+ export function overlaps(a: Range, b: Range): boolean {
+-  return a.start <= b.end && b.start <= a.end;
++  // Half-open [start, end): overlap requires a non-empty common interval,
++  // i.e. the later start is strictly before the earlier end. This excludes
++  // ranges that merely touch at an endpoint and zero-length ranges, which
++  // cover no time and overlap nothing.
++  return Math.max(a.start, b.start) < Math.min(a.end, b.end);
+ }
+ 
+ /** The part of `a` and `b` both cover, or null when they don't overlap. */
+diff --git a/test/ranges.test.ts b/test/ranges.test.ts
+index 6408b69..f2b17e2 100644
+--- a/test/ranges.test.ts
++++ b/test/ranges.test.ts
+@@ -1,6 +1,6 @@
+ import { test } from "node:test";
+ import assert from "node:assert/strict";
+-import { duration, findConflicts, freeSlots, makeRange, overlaps, type Booking } from "../src/ranges.ts";
++import { duration, findConflicts, freeSlots, intersection, makeRange, overlaps, type Booking } from "../src/ranges.ts";
+ 
+ const H = 3_600_000;
+ const at = (hour: number) => Date.UTC(2026, 8, 1, 0) + hour * H;
+@@ -21,6 +21,35 @@ test("disjoint ranges do not overlap", () => {
+   assert.equal(overlaps(makeRange(at(9), at(10)), makeRange(at(12), at(13))), false);
+ });
+ 
++test("back-to-back ranges do not overlap", () => {
++  assert.equal(overlaps(makeRange(at(10), at(11)), makeRange(at(11), at(12))), false);
++  assert.equal(overlaps(makeRange(at(11), at(12)), makeRange(at(10), at(11))), false);
++  assert.equal(intersection(makeRange(at(10), at(11)), makeRange(at(11), at(12))), null);
++});
++
++test("zero-length ranges overlap nothing", () => {
++  const empty = makeRange(at(10), at(10));
++  assert.equal(overlaps(empty, makeRange(at(9), at(11))), false);
++  assert.equal(overlaps(makeRange(at(9), at(11)), empty), false);
++  assert.equal(overlaps(empty, makeRange(at(10), at(11))), false);
++  assert.equal(overlaps(empty, makeRange(at(9), at(10))), false);
++  assert.equal(overlaps(empty, makeRange(at(10), at(10))), false);
++  assert.equal(intersection(empty, makeRange(at(9), at(11))), null);
++});
++
++test("intersection returns the common part of overlapping ranges", () => {
++  assert.deepEqual(
++    intersection(makeRange(at(9), at(11)), makeRange(at(10), at(12))),
++    { start: at(10), end: at(11) },
++  );
++});
++
++test("findConflicts ignores back-to-back and zero-length bookings", () => {
++  const existing = [booking("before", "red", 9, 10), booking("after", "red", 11, 12), booking("empty", "red", 10, 10)];
++  assert.deepEqual(findConflicts(booking("new", "red", 10, 11), existing), []);
++  assert.deepEqual(findConflicts(booking("new", "red", 10, 10), existing), []);
++});
++
+ test("conflicts only count the same room", () => {
+   const existing = [booking("a", "red", 9, 11), booking("b", "blue", 9, 11)];
+   const ids = findConflicts(booking("new", "red", 10, 12), existing).map((b) => b.id);
