@@ -1,0 +1,3 @@
+Our `TTLCache` in `ttlcache.py` is evicting fresh entries even when most of the cache is full of expired ones. Example: capacity 3, ttl 10s. Set two keys, wait 5s, set a third, wait 6s more (the first two are now expired), then set two new keys — the third key, which still has 4s to live, gets evicted.
+
+Expired entries shouldn't take up capacity, and dropping an expired entry shouldn't count as an eviction in `evictions`. `len(cache)` also reports expired entries; it should count only live ones. Please fix it.

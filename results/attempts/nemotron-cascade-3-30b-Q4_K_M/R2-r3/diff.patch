@@ -1,0 +1,45 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..0c23579 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11747,13 +11747,39 @@ fn select_runtime_manifest<'a>(
+         bail!("runtime selector must not be empty");
+     }
+ 
++    // An exact `runtime_key` match wins outright, matching
++    // `build_prune_plan`'s lookup, so a selector never resolves to a
++    // differently-cased key over the one named.
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    // Otherwise the key is resolved case-insensitively, but only when that
++    // resolves to exactly one registry key. Two keys differing only in letter
++    // case would otherwise silently name different runtimes for the same
++    // selector, and removal must never de-register the wrong one.
++    let case_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    if let [manifest] = case_matches.as_slice() {
++        return Ok(manifest);
++    }
++    if !case_matches.is_empty() {
++        let keys = case_matches
++            .iter()
++            .map(|manifest| manifest.runtime_key.as_str())
++            .collect::<Vec<_>>()
++            .join(", ");
++        bail!(
++            "runtime selector `{selector}` matches multiple installed runtimes whose \
++             runtime keys differ only in letter case: {keys}"
++        );
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))

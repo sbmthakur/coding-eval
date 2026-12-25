@@ -1,0 +1,161 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..601f762 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11749,11 +11749,29 @@ fn select_runtime_manifest<'a>(
+ 
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key.as_str() == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let case_matches = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect::<Vec<_>>();
++    if !case_matches.is_empty() {
++        if case_matches.len() == 1 {
++            return Ok(case_matches[0]);
++        }
++        let keys = case_matches
++            .iter()
++            .map(|manifest| manifest.runtime_key.as_str())
++            .collect::<Vec<_>>()
++            .join(", ");
++        bail!(
++            "runtime keys {keys} differ only in letter case, so `{selector}` is ambiguous"
++        );
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))
+@@ -38055,4 +38073,125 @@ ID_LIKE="suse opensuse"
+             );
+         }
+     }
++
++    /// Fixture for `select_runtime_manifest`. The field shape is pinned by
++    /// `InstalledRuntimeManifest`, so every non-key field is a boring default.
++    fn select_test_manifest(
++        runtime_key: &str,
++        runtime_id: &str,
++        installed_at_unix_ms: u128,
++    ) -> therock::InstalledRuntimeManifest {
++        therock::InstalledRuntimeManifest {
++            runtime_key: runtime_key.to_owned(),
++            runtime_id: runtime_id.to_owned(),
++            channel: "release".to_owned(),
++            format: "wheel".to_owned(),
++            family: runtime_id
++                .split_once(':')
++                .map_or_else(|| "gfx120X-all".to_owned(), |(_, family)| family.to_owned()),
++            family_source: "test".to_owned(),
++            version: "7.13.0".to_owned(),
++            install_root: std::path::PathBuf::from("select-runtime-test"),
++            selected_artifact_url: "https://example.invalid/rocm".to_owned(),
++            source_layout_generation: None,
++            index_url: None,
++            tarball_file_name: None,
++            python_launcher: None,
++            python_executable: None,
++            pip_cache_dir: None,
++            rocm_sdk: None,
++            sdk_torch: None,
++            wheel_composition: None,
++            read_only: false,
++            imported_from: None,
++            devel: true,
++            installed_at_unix_ms,
++        }
++    }
++
++    /// `rocm storage remove-old-installs` resolves the key `build_prune_plan`
++    /// already picked by exact `runtime_key` match, so an exact pick must keep
++    /// winning when a case-variant sibling is sitting in the registry: the
++    /// de-registration would otherwise hit the wrong runtime. This test is the
++    /// bug the case-insensitive-only lookup regressed to.
++    #[test]
++    fn select_runtime_manifest_exact_key_beats_case_variants() {
++        let exact = select_test_manifest("release-key", "rid-1", 10);
++        let variant = select_test_manifest("Release-Key", "rid-2", 20);
++        let manifests = [variant, exact];
++
++        let picked = super::select_runtime_manifest(&manifests, "release-key")
++            .expect("exact key must select itself");
++        assert_eq!(picked.runtime_key, "release-key");
++    }
++
++    #[test]
++    fn select_runtime_manifest_single_case_variant_match() {
++        let only = select_test_manifest("release-key", "rid-1", 10);
++        let manifests = [only];
++        let picked = super::select_runtime_manifest(&manifests, " Release-Key ")
++            .expect("one case-insensitive key match must be unambiguous");
++
++        assert_eq!(picked.runtime_key, "release-key");
++    }
++
++    #[test]
++    fn select_runtime_manifest_multiple_case_variants_is_ambiguous() {
++        let a = select_test_manifest("release-key", "rid-1", 10);
++        let b = select_test_manifest("Release-Key", "rid-2", 20);
++        let c = select_test_manifest("RELEASE-KEY", "rid-3", 30);
++        let manifests = [a, b, c];
++
++        // Not exactly equal to any key, so the exact-match pass has no hit
++        // before the case-insensitive pass sees three matches.
++        let selector = "Release-key";
++        let error = super::select_runtime_manifest(&manifests, selector).unwrap_err();
++        let message = error.to_string();
++        assert!(message.contains("differ only in letter case"), "got {message}");
++        assert!(
++            message.contains("release-key") && message.contains("Release-Key") && message.contains("RELEASE-KEY"),
++            "error must list every colliding key, got {message}"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_runtime_id_fallback_single_match() {
++        let only = select_test_manifest("some-key", "therock-release:gfx120X-all", 10);
++        let manifests = [only];
++        let picked = super::select_runtime_manifest(&manifests, "therock-release:gfx120X-all")
++            .expect("single runtime_id match must resolve");
++
++        assert_eq!(picked.runtime_key, "some-key");
++    }
++
++    #[test]
++    fn select_runtime_manifest_runtime_id_fallback_not_found() {
++        let only = select_test_manifest("some-key", "therock-release:gfx110X-all", 10);
++
++        let error = super::select_runtime_manifest(&[only], "therock-release:gfx120X-all")
++            .unwrap_err();
++        assert_eq!(error.to_string(), "installed runtime not found: therock-release:gfx120X-all");
++    }
++
++    #[test]
++    fn select_runtime_manifest_runtime_id_fallback_multiple_matches() {
++        let first = select_test_manifest("first-key", "therock-release:gfx120X-all", 10);
++        let second = select_test_manifest("second-key", "therock-release:gfx120X-all", 20);
++        let manifests = [first, second];
++
++        let error = super::select_runtime_manifest(&manifests, "therock-release:gfx120X-all")
++            .unwrap_err();
++        let message = error.to_string();
++        assert!(
++            message.contains("matches multiple installed runtimes") && message.contains("first-key") && message.contains("second-key"),
++            "multi-match error must keep its wording and list the keys, got {message}"
++        );
++    }
++
++    #[test]
++    fn select_runtime_manifest_rejects_empty_selector() {
++        let only = select_test_manifest("some-key", "rid-1", 10);
++        let error = super::select_runtime_manifest(&[only], "   ").unwrap_err();
++        assert!(error.to_string().contains("must not be empty"), "got {error}");
++    }
+ }

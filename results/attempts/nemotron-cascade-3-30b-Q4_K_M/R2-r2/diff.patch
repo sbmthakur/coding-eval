@@ -1,0 +1,53 @@
+diff --git a/apps/rocm/src/main.rs b/apps/rocm/src/main.rs
+index 1f0655a..a305237 100644
+--- a/apps/rocm/src/main.rs
++++ b/apps/rocm/src/main.rs
+@@ -11738,6 +11738,19 @@ fn runtime_keys_text(manifests: &[&therock::InstalledRuntimeManifest]) -> String
+         .join(", ")
+ }
+ 
++/// Resolve a selector to exactly one installed runtime manifest.
++///
++/// Precedence, from strongest to weakest:
++///
++/// 1. An exact `runtime_key` match always wins: the key names the manifest, so
++///    no case-insensitive or `runtime_id` path may override it.
++/// 2. A case-insensitive `runtime_key` match is used only when exactly one
++///    record answers. Keys are stored verbatim (generated keys are lowercase)
++///    and two registry keys can differ only in letter case, so an adopted key
++///    and a registry key of that shape name different manifests and the
++///    selector must name one of them exactly.
++/// 3. The `runtime_id` fallback, matching case-insensitively, exactly as it
++///    has always been.
+ fn select_runtime_manifest<'a>(
+     manifests: &'a [therock::InstalledRuntimeManifest],
+     selector: &str,
+@@ -11749,11 +11762,27 @@ fn select_runtime_manifest<'a>(
+ 
+     if let Some(manifest) = manifests
+         .iter()
+-        .find(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .find(|manifest| manifest.runtime_key == selector)
+     {
+         return Ok(manifest);
+     }
+ 
++    let key_matches: Vec<_> = manifests
++        .iter()
++        .filter(|manifest| manifest.runtime_key.eq_ignore_ascii_case(selector))
++        .collect();
++    match key_matches.as_slice() {
++        [manifest] => return Ok(manifest),
++        matches => {
++            if !matches.is_empty() {
++                let keys = runtime_keys_text(matches);
++                bail!(
++                    "runtime selector `{selector}` matches multiple installed runtimes whose keys differ only in letter case: {keys}; specify the exact runtime_key"
++                );
++            }
++        }
++    }
++
+     let matches = manifests
+         .iter()
+         .filter(|manifest| manifest.runtime_id.eq_ignore_ascii_case(selector))

@@ -1,0 +1,52 @@
+diff --git a/src/ranges.ts b/src/ranges.ts
+index d6dbda0..bc43fb5 100644
+--- a/src/ranges.ts
++++ b/src/ranges.ts
+@@ -30,7 +30,8 @@ export function duration(r: Range): number {
+ }
+ 
+ export function overlaps(a: Range, b: Range): boolean {
+-  return a.start <= b.end && b.start <= a.end;
++  if (a.start === a.end || b.start === b.end) return false;
++  return a.start < b.end && b.start < a.end;
+ }
+ 
+ /** The part of `a` and `b` both cover, or null when they don't overlap. */
+diff --git a/test/ranges.test.ts b/test/ranges.test.ts
+index 6408b69..8d2ec8a 100644
+--- a/test/ranges.test.ts
++++ b/test/ranges.test.ts
+@@ -1,6 +1,6 @@
+ import { test } from "node:test";
+ import assert from "node:assert/strict";
+-import { duration, findConflicts, freeSlots, makeRange, overlaps, type Booking } from "../src/ranges.ts";
++import { duration, findConflicts, freeSlots, intersection, makeRange, overlaps, type Booking } from "../src/ranges.ts";
+ 
+ const H = 3_600_000;
+ const at = (hour: number) => Date.UTC(2026, 8, 1, 0) + hour * H;
+@@ -27,6 +27,25 @@ test("conflicts only count the same room", () => {
+   assert.deepEqual(ids, ["a"]);
+ });
+ 
++test("back-to-back ranges do not overlap", () => {
++  assert.equal(overlaps(makeRange(at(10), at(11)), makeRange(at(11), at(12))), false);
++});
++
++test("zero-length ranges overlap nothing", () => {
++  const empty = makeRange(at(5), at(5));
++  assert.equal(overlaps(empty, makeRange(at(4), at(6))), false);
++  assert.equal(overlaps(makeRange(at(4), at(6)), empty), false);
++  assert.equal(overlaps(empty, empty), false);
++  assert.equal(intersection(makeRange(at(4), at(6)), empty), null);
++  assert.deepEqual(
++    findConflicts(booking("new", "red", at(5), at(5)), [
++      booking("a", "red", at(4), at(6)),
++      booking("b", "red", at(0), at(1)),
++    ]).map((b) => b.id),
++    [],
++  );
++});
++
+ test("free slots between bookings", () => {
+   const slots = freeSlots(makeRange(at(8), at(18)), [booking("a", "red", 9, 10), booking("b", "red", 12, 13)]);
+   assert.deepEqual(slots, [

@@ -1,0 +1,74 @@
+diff --git a/tests/test_ttlcache.py b/tests/test_ttlcache.py
+index ce90e88..96c78a9 100644
+--- a/tests/test_ttlcache.py
++++ b/tests/test_ttlcache.py
+@@ -47,6 +47,29 @@ class TTLCacheTest(unittest.TestCase):
+         self.clock.advance(8)
+         self.assertEqual(c.get("a"), 2)
+ 
++    def test_expired_entries_do_not_evict_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        self.clock.advance(5)
++        c.set("c", 3)
++        self.clock.advance(6)  # a and b are expired, c is still live
++        self.assertEqual(len(c), 1)
++        c.set("d", 4)
++        self.assertEqual(c.evictions, 0)
++        self.assertIn("c", c)
++        self.assertIn("d", c)
++
++    def test_len_counts_only_live_entries(self):
++        c = TTLCache(3, 10, clock=self.clock)
++        c.set("a", 1)
++        c.set("b", 2)
++        c.set("c", 3)
++        self.clock.advance(6)
++        self.assertEqual(len(c), 3)
++        self.clock.advance(4)  # all entries expire at t=10
++        self.assertEqual(len(c), 0)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/ttlcache.py b/ttlcache.py
+index a1d6f25..201a4e6 100644
+--- a/ttlcache.py
++++ b/ttlcache.py
+@@ -26,6 +26,11 @@ class TTLCache:
+     def _expired(self, expires_at):
+         return self._clock() >= expires_at
+ 
++    def _purge_expired(self):
++        now = self._clock()
++        for key in [k for k, (exp, _) in self._data.items() if now >= exp]:
++            del self._data[key]
++
+     def get(self, key, default=None):
+         entry = self._data.get(key, _MISSING)
+         if entry is _MISSING:
+@@ -40,16 +45,19 @@ class TTLCache:
+     def set(self, key, value):
+         if key in self._data:
+             del self._data[key]
+-        elif len(self._data) >= self.capacity:
+-            self._data.popitem(last=False)
+-            self.evictions += 1
++        else:
++            self._purge_expired()
++            if len(self._data) >= self.capacity:
++                self._data.popitem(last=False)
++                self.evictions += 1
+         self._data[key] = (self._clock() + self.ttl, value)
+ 
+     def __contains__(self, key):
+         return self.get(key, _MISSING) is not _MISSING
+ 
+     def __len__(self):
+-        return len(self._data)
++        now = self._clock()
++        return sum(1 for exp, _ in self._data.values() if now < exp)
+ 
+     def keys(self):
+         """Live keys, least recently used first."""

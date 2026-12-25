@@ -1,0 +1,15 @@
+diff --git a/src/ranges.ts b/src/ranges.ts
+index d6dbda0..9162d55 100644
+--- a/src/ranges.ts
++++ b/src/ranges.ts
+@@ -29,8 +29,9 @@ export function duration(r: Range): number {
+   return r.end - r.start;
+ }
+ 
++/** Half-open overlap: two ranges overlap only when they share a non-empty span of time. */
+ export function overlaps(a: Range, b: Range): boolean {
+-  return a.start <= b.end && b.start <= a.end;
++  return Math.max(a.start, b.start) < Math.min(a.end, b.end);
+ }
+ 
+ /** The part of `a` and `b` both cover, or null when they don't overlap. */

@@ -1,0 +1,22 @@
+diff --git a/crates/rocm-core/src/disk_space.rs b/crates/rocm-core/src/disk_space.rs
+index da5dc36..12dba24 100644
+--- a/crates/rocm-core/src/disk_space.rs
++++ b/crates/rocm-core/src/disk_space.rs
+@@ -423,6 +423,17 @@ mod tests {
+         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
+     }
+ 
++    #[test]
++    fn tmp_probe_format_bytes() {
++        println!("1_048_524 -> {}", format_bytes(1_048_524));
++        println!("1_048_525 -> {}", format_bytes(1_048_525));
++        println!("1_048_575 -> {}", format_bytes(1_048_575));
++        println!("1_073_689_395 -> {}", format_bytes(1_073_689_395));
++        println!("1_073_689_396 -> {}", format_bytes(1_073_689_396));
++        println!("1_099_511_627_775 -> {}", format_bytes(1_099_511_627_775));
++        println!("1_099_511_627_776 -> {}", format_bytes(1_099_511_627_776));
++    }
++
+     #[test]
+     fn extracted_size_uses_conservative_multiplier() {
+         assert_eq!(estimated_extracted_size(1_000), 4_000);

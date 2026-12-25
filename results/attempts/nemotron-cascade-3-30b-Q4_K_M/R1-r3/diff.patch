@@ -1,0 +1,46 @@
+diff --git a/crates/rocm-core/src/disk_space.rs b/crates/rocm-core/src/disk_space.rs
+index da5dc36..c0b20ef 100644
+--- a/crates/rocm-core/src/disk_space.rs
++++ b/crates/rocm-core/src/disk_space.rs
+@@ -284,17 +284,20 @@ pub fn check_space_for_path(path: &Path, required: u64) -> SpaceCheck {
+ /// Human-readable byte size, e.g. `1.5 GiB`.
+ pub fn format_bytes(bytes: u64) -> String {
+     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+-    let mut value = bytes as f64;
+-    let mut unit = 0;
+-    while value >= 1024.0 && unit + 1 < UNITS.len() {
++    // `{:.1}` rounds, so from 1023.95 of a unit upwards the text already reads
++    // as a full 1024 of it. Step up there rather than printing "1024.0 KiB".
++    const ROUNDS_UP_TO_NEXT_UNIT: f64 = 1023.95;
++
++    if bytes < 1024 {
++        return format!("{bytes} B");
++    }
++    let mut value = bytes as f64 / 1024.0;
++    let mut unit = 1;
++    while unit + 1 < UNITS.len() && value >= ROUNDS_UP_TO_NEXT_UNIT {
+         value /= 1024.0;
+         unit += 1;
+     }
+-    if unit == 0 {
+-        format!("{bytes} B")
+-    } else {
+-        format!("{value:.1} {}", UNITS[unit])
+-    }
++    format!("{value:.1} {}", UNITS[unit])
+ }
+ 
+ /// Message for a failed preflight check.
+@@ -421,6 +424,12 @@ mod tests {
+         assert_eq!(format_bytes(512), "512 B");
+         assert_eq!(format_bytes(2048), "2.0 KiB");
+         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
++        // Just below the promotion threshold stays in KiB even though it
++        // rounds to "1024.0"; one byte more rounds up to a full MiB.
++        assert_eq!(format_bytes(1_048_524), "1023.9 KiB");
++        assert_eq!(format_bytes(1_048_525), "1.0 MiB");
++        assert_eq!(format_bytes(1_073_741_823), "1.0 GiB");
++        assert_eq!(format_bytes(1_099_511_627_776), "1.0 TiB");
+     }
+ 
+     #[test]

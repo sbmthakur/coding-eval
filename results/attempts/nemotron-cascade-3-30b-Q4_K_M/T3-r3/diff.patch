@@ -1,0 +1,89 @@
+diff --git a/src/cache.ts b/src/cache.ts
+index 2913ce8..2b08f39 100644
+--- a/src/cache.ts
++++ b/src/cache.ts
+@@ -3,8 +3,8 @@
+ export type PriceLoader = () => Promise<Record<string, number>>;
+ 
+ export class PriceCache {
+-  private prices: Map<string, number>;
+-  private loadedAt: number;
++  private prices!: Map<string, number>;
++  private loadedAt!: number;
+   private readonly loader: PriceLoader;
+   private readonly maxAgeMs: number;
+   private readonly now: () => number;
+@@ -34,7 +34,8 @@ export class PriceCache {
+   /** Price, or `fallback` for an unknown SKU. */
+   async priceOr(sku: string, fallback: number): Promise<number> {
+     if (this.stale()) await this.refresh();
+-    return this.prices.has(sku) ? this.prices.get(sku) : fallback;
++    if (this.prices.has(sku)) return this.prices.get(sku)!;
++    return fallback;
+   }
+ }
+ 
+@@ -44,7 +45,7 @@ export function withDiscount(this: void, cents: number, pct: number): number {
+ 
+ export const formatters = {
+   currency: "USD",
+-  format(cents) {
++  format(cents: number): string {
+     return `${this.currency} ${(cents / 100).toFixed(2)}`;
+   },
+ };
+diff --git a/src/report.ts b/src/report.ts
+index 3aadc9d..69746c1 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -21,9 +21,9 @@ export interface ReportRow {
+   shipped: string;
+ }
+ 
+-export function parseOrderRow(row) {
++export function parseOrderRow(row: string) {
+   const [id, customerId, placed, shipped, ...lineParts] = row.split(",");
+-  const lines = lineParts.map((part) => {
++  const lines = lineParts.map((part: string) => {
+     const [sku, qty, unit] = part.split(":");
+     return { sku, qty: Number(qty), unitCents: Number(unit) };
+   });
+@@ -64,10 +64,11 @@ export function buildReport(orders: Order[], customers: Customer[]): ReportRow[]
+   }));
+ }
+ 
+-export function totalsByTier(orders: Order[], customers: Customer[]) {
+-  const totals = {};
++export function totalsByTier(orders: Order[], customers: Customer[]): Record<string, number> {
++  const totals: Record<string, number> = {};
+   for (const order of orders) {
+-    const tier = customers.find((c) => c.id === order.customerId).tier;
++    const customer = customers.find((c) => c.id === order.customerId);
++    const tier = customer!.tier;
+     totals[tier] = (totals[tier] || 0) + orderTotal(order);
+   }
+   return totals;
+@@ -81,8 +82,8 @@ export function safeParse(rows: string[]): { orders: Order[]; errors: string[] }
+       const order = parseOrderRow(row);
+       if (Number.isNaN(order.placedAt.getTime())) throw new Error(`bad date in ${order.id}`);
+       orders.push(order);
+-    } catch (e) {
+-      errors.push(e.message);
++    } catch (e: unknown) {
++      errors.push(e instanceof Error ? e.message : String(e));
+     }
+   }
+   return { orders, errors };
+diff --git a/tsconfig.json b/tsconfig.json
+index dfdd817..19c306e 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -7,7 +7,7 @@
+     "verbatimModuleSyntax": true,
+     "erasableSyntaxOnly": true,
+     "noEmit": true,
+-    "strict": false,
++    "strict": true,
+     "types": ["node"]
+   },
+   "include": ["src", "test"]

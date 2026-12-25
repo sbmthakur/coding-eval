@@ -1,0 +1,66 @@
+diff --git a/invoice.py b/invoice.py
+index e55289e..c8ebe6d 100644
+--- a/invoice.py
++++ b/invoice.py
+@@ -10,18 +10,37 @@ Rules (from finance):
+ 
+ Prices and percentages arrive as strings straight from the order form,
+ e.g. "19.99" and "8.25".
++
++All money is handled exactly with Decimal so that every amount is correct
++to the cent; rounding to the cent is half-up (0.625 -> 0.63).
+ """
+ 
+ 
++from decimal import Decimal, ROUND_HALF_UP
++
++CENT = Decimal("0.01")
++
++
++def _round_half_up(value):
++    """Round a Decimal amount to the cent, halves away from zero."""
++    return value.quantize(CENT, rounding=ROUND_HALF_UP)
++
++
++def _money(value):
++    """Exact cent value of money, as a float for backwards compatibility."""
++    return float(_round_half_up(value))
++
++
+ class Line:
+     def __init__(self, description, unit_price, quantity):
+         self.description = description
+         self.unit_price = float(unit_price)
+         self.quantity = int(quantity)
++        self.price = Decimal(str(unit_price))
+ 
+     @property
+     def amount(self):
+-        return self.unit_price * self.quantity
++        return _money(self.price * self.quantity)
+ 
+ 
+ class Invoice:
+@@ -32,11 +51,17 @@ class Invoice:
+         self.tax_pct = float(tax_pct)
+ 
+     def totals(self):
+-        subtotal = sum(line.amount for line in self.lines)
+-        discount = round(subtotal * self.discount_pct / 100, 2)
+-        tax = round((subtotal - discount) * self.tax_pct / 100, 2)
+-        total = subtotal - discount + tax
+-        return {"subtotal": subtotal, "discount": discount, "tax": tax, "total": total}
++        subtotal = sum((line.price * line.quantity for line in self.lines), Decimal("0"))
++        subtotal = _round_half_up(subtotal)
++        discount = _round_half_up(subtotal * Decimal(str(self.discount_pct)) / 100)
++        tax = _round_half_up((subtotal - discount) * Decimal(str(self.tax_pct)) / 100)
++        total = _round_half_up(subtotal - discount + tax)
++        return {
++            "subtotal": _money(subtotal),
++            "discount": _money(discount),
++            "tax": _money(tax),
++            "total": _money(total),
++        }
+ 
+     def render(self):
+         t = self.totals()

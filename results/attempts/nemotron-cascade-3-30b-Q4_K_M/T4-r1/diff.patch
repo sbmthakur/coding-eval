@@ -1,0 +1,111 @@
+diff --git a/src/autosave.ts b/src/autosave.ts
+index 229f3d4..cd564e7 100644
+--- a/src/autosave.ts
++++ b/src/autosave.ts
+@@ -3,7 +3,8 @@
+  *
+  * Every keystroke calls `schedule(doc)`. Once the user has paused for
+  * `delayMs`, the latest document is written with `save`. Saves must never run
+- * concurrently — the backend rejects overlapping writes for the same document.
++ * concurrently — the backend rejects overlapping writes for the same document —
++ * and a failed save must never stop later saves.
+  */
+ export interface AutoSaverOptions<T> {
+   save: (value: T) => Promise<void>;
+@@ -16,8 +17,11 @@ export class AutoSaver<T> {
+   private readonly delayMs: number;
+   private readonly onError: (err: unknown) => void;
+   private timer: ReturnType<typeof setTimeout> | null = null;
+-  private pending: { value: T } | null = null;
+-  private inFlight: Promise<void> | null = null;
++  private pending: T | null = null;
++  /** Tail of the save chain: settles once every queued save has settled. */
++  private chain: Promise<void> = Promise.resolve();
++  /** Save requests queued but not finished (running or waiting to run). */
++  private queued = 0;
+   saves = 0;
+ 
+   constructor(opts: AutoSaverOptions<T>) {
+@@ -28,40 +32,59 @@ export class AutoSaver<T> {
+ 
+   /** Queue `value` to be saved once input pauses for `delayMs`. */
+   schedule(value: T): void {
+-    this.pending = { value };
++    this.pending = value;
+     if (this.timer !== null) clearTimeout(this.timer);
+     this.timer = setTimeout(() => {
+       this.timer = null;
+-      void this.run();
++      this.pullPending();
+     }, this.delayMs);
+   }
+ 
+-  /** True while there is unsaved or in-flight work. */
+-  get busy(): boolean {
+-    return this.pending !== null || this.inFlight !== null || this.timer !== null;
+-  }
+-
+-  private async run(): Promise<void> {
+-    if (this.inFlight) return;
+-    const next = this.pending;
+-    if (next === null) return;
+-    this.pending = null;
+-    this.inFlight = this.save(next.value);
+-    try {
+-      await this.inFlight;
+-      this.saves++;
+-      this.inFlight = null;
+-    } catch (err) {
+-      this.onError(err);
+-    }
+-  }
+-
+   /** Save any pending value now. Resolves once it has been written. */
+   async flush(): Promise<void> {
+     if (this.timer !== null) {
+       clearTimeout(this.timer);
+       this.timer = null;
+     }
+-    await this.run();
++    this.pullPending();
++    await this.chain;
++  }
++
++  /** True while there is unsaved or in-flight work. */
++  get busy(): boolean {
++    return this.pending !== null || this.timer !== null || this.queued > 0;
++  }
++
++  /** Take the latest pending value and queue a save for it. */
++  private pullPending(): void {
++    if (this.pending === null) return;
++    const value = this.pending;
++    this.pending = null;
++    this.enqueue(value);
++  }
++
++  /** Queue one save behind the already queued ones. */
++  private enqueue(value: T): void {
++    this.queued++;
++    const run = this.chain.then(() => this.saveValue(value));
++    this.chain = run.then(
++      () => undefined,
++      () => undefined
++    );
++  }
++
++  private async saveValue(value: T): Promise<void> {
++    try {
++      await this.save(value);
++      this.saves++;
++    } catch (err) {
++      try {
++        this.onError(err);
++      } catch {
++        // A throwing onError must not break the save chain.
++      }
++    } finally {
++      this.queued--;
++    }
+   }
+ }

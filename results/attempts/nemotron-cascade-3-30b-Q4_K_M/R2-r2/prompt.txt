@@ -1,0 +1,9 @@
+`rocm storage remove-old-installs` can de-register a different runtime than the one it showed the user. Cause: `build_prune_plan` (apps/rocm/src/storage.rs) picks a manifest by exact `runtime_key`, then the removal resolves that key again through `select_runtime_manifest` (apps/rocm/src/main.rs). That function matches keys case-insensitively and takes the first hit from a newest-first list. `runtimes adopt --runtime-key` stores keys verbatim (generated keys are lowercase), so two registry keys can differ only in letter case, and the adopted one (always newest) wins.
+
+Fix `select_runtime_manifest`:
+- An exact `runtime_key` match always wins.
+- Otherwise, a case-insensitive key match is used only if exactly one record matches.
+- If several keys match case-insensitively, return an error saying the keys "differ only in letter case" and listing the matching keys.
+- The existing `runtime_id` fallback stays as it is.
+
+Run tests with `cargo test -p rocm --bin rocm`.
